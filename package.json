@@ -29,6 +29,39 @@
           "name": "codewiz"
         }
       ]
+    },
+    "commands": [
+      {
+        "command": "codewiz.openSidebar",
+        "title": "open Codewiz"
+      },
+      {
+        "command": "codewiz.addSelectedCode",
+        "title": "添加代码"
+      },
+      {
+        "command": "codewiz.addCurrentFile",
+        "title": "添加文件"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "codewiz.openSidebar",
+          "when": "editorFocus",
+          "group": "navigation"
+        },
+        {
+          "command": "codewiz.addSelectedCode",
+          "when": "editorFocus && editorHasSelection",
+          "group": "navigation"
+        },
+        {
+          "command": "codewiz.addCurrentFile",
+          "when": "editorFocus",
+          "group": "navigation"
+        }
+      ]
     }
   },
   "scripts": {
