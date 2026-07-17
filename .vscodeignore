@@ -3,6 +3,7 @@
 out/**
 node_modules/**
 src/**
+!src/public/**
 .gitignore
 .yarnrc
 esbuild.js

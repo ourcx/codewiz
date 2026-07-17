@@ -3,6 +3,7 @@
   "displayName": "codewiz",
   "description": "ai coding",
   "version": "0.0.1",
+  "icon": "src/public/wizard_16.png",
   "engines": {
     "vscode": "^1.103.0"
   },
@@ -16,7 +17,7 @@
         {
           "id": "codewiz",
           "title": "codewiz",
-          "icon": "assets/shop.png"
+          "icon": "src/public/Wizard.png"
         }
       ]
     },
@@ -24,7 +25,7 @@
       "codewiz": [
         {
           "id": "codewiz.sidebar",
-          "icon": "",
+          "icon": "src/public/Wizard.png",
           "type": "webview",
           "name": "codewiz"
         }
@@ -44,22 +45,35 @@
         "title": "添加文件"
       }
     ],
+    "submenus": [
+      {
+        "id": "codewiz.editorContext",
+        "label": "Codewiz"
+      }
+    ],
     "menus": {
       "editor/context": [
         {
-          "command": "codewiz.openSidebar",
+          "submenu": "codewiz.editorContext",
           "when": "editorFocus",
           "group": "navigation"
+        }
+      ],
+      "codewiz.editorContext": [
+        {
+          "command": "codewiz.openSidebar",
+          "when": "editorFocus",
+          "group": "1_open"
         },
         {
           "command": "codewiz.addSelectedCode",
           "when": "editorFocus && editorHasSelection",
-          "group": "navigation"
+          "group": "2_send"
         },
         {
           "command": "codewiz.addCurrentFile",
           "when": "editorFocus",
-          "group": "navigation"
+          "group": "2_send"
         }
       ]
     }
