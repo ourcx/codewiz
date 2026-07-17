@@ -1,6 +1,6 @@
 {
-  "name": "codewiz",
-  "displayName": "codewiz",
+  "name": "codeWiz",
+  "displayName": "codeWiz",
   "description": "ai coding",
   "version": "0.0.1",
   "icon": "src/public/wizard_16.png",
@@ -15,63 +15,63 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "codewiz",
-          "title": "codewiz",
+          "id": "codeWiz",
+          "title": "codeWiz",
           "icon": "src/public/Wizard.png"
         }
       ]
     },
     "views": {
-      "codewiz": [
+      "codeWiz": [
         {
-          "id": "codewiz.sidebar",
+          "id": "codeWiz.sidebar",
           "icon": "src/public/Wizard.png",
           "type": "webview",
-          "name": "codewiz"
+          "name": "codeWiz"
         }
       ]
     },
     "commands": [
       {
-        "command": "codewiz.openSidebar",
-        "title": "open Codewiz"
+        "command": "codeWiz.openSidebar",
+        "title": "打开 codeWiz"
       },
       {
-        "command": "codewiz.addSelectedCode",
+        "command": "codeWiz.addSelectedCode",
         "title": "添加代码"
       },
       {
-        "command": "codewiz.addCurrentFile",
+        "command": "codeWiz.addCurrentFile",
         "title": "添加文件"
       }
     ],
     "submenus": [
       {
-        "id": "codewiz.editorContext",
-        "label": "Codewiz"
+        "id": "codeWiz.editorContext",
+        "label": "codeWiz"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "submenu": "codewiz.editorContext",
+          "submenu": "codeWiz.editorContext",
           "when": "editorFocus",
           "group": "navigation"
         }
       ],
-      "codewiz.editorContext": [
+      "codeWiz.editorContext": [
         {
-          "command": "codewiz.openSidebar",
+          "command": "codeWiz.openSidebar",
           "when": "editorFocus",
           "group": "1_open"
         },
         {
-          "command": "codewiz.addSelectedCode",
+          "command": "codeWiz.addSelectedCode",
           "when": "editorFocus && editorHasSelection",
           "group": "2_send"
         },
         {
-          "command": "codewiz.addCurrentFile",
+          "command": "codeWiz.addCurrentFile",
           "when": "editorFocus",
           "group": "2_send"
         }

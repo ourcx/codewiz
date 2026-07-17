@@ -11,8 +11,8 @@ type SidebarMessage = {
 
 // 这个 Provider 负责管理侧边栏 Webview 的整个生命周期，
 // 同时把扩展侧拿到的编辑器内容转发给前端 React 页面。
-class CodewizSidebarProvider implements vscode.WebviewViewProvider {
-	public static readonly viewType = 'codewiz.sidebar';
+class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
+	public static readonly viewType = 'codeWiz.sidebar';
 	private view?: vscode.WebviewView;
 	private pendingMessages: SidebarMessage[] = [];
 
@@ -79,7 +79,7 @@ class CodewizSidebarProvider implements vscode.WebviewViewProvider {
 		http-equiv="Content-Security-Policy"
 		content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';"
 	/>
-	<title>Codewiz</title>
+	<title>codeWiz</title>
 </head>
 <body>
 	<div id="root"></div>
@@ -90,24 +90,24 @@ class CodewizSidebarProvider implements vscode.WebviewViewProvider {
 }
 
 export function activate(context: vscode.ExtensionContext) {
-	console.log('Congratulations, your extension "codewiz" is now active!');
-	const provider = new CodewizSidebarProvider(context.extensionUri);
+	console.log('Congratulations, your extension "codeWiz" is now active!');
+	const provider = new CodeWizSidebarProvider(context.extensionUri);
 
-	// 所有入口命令都先把 Codewiz 侧边栏打开，再决定是否往里面发送数据。
+	// 所有入口命令都先把 codeWiz 侧边栏打开，再决定是否往里面发送数据。
 	// 这样用户从右键菜单触发命令时，能够立即看到结果落在侧边栏里。
 	const revealSidebar = async () => {
-		await vscode.commands.executeCommand('workbench.view.extension.codewiz');
+		await vscode.commands.executeCommand('workbench.view.extension.codeWiz');
 	};
 
 
 	// 菜单功能 打开侧边栏
-	const openSidebarCommand = vscode.commands.registerCommand('codewiz.openSidebar', async () => {
+	const openSidebarCommand = vscode.commands.registerCommand('codeWiz.openSidebar', async () => {
 		await revealSidebar();
 	});
 
 
-	// 菜单功能 将选中代码传到 Codewiz
-	const addSelectedCodeCommand = vscode.commands.registerCommand('codewiz.addSelectedCode', async () => {
+	// 菜单功能 将选中代码传到 codeWiz
+	const addSelectedCodeCommand = vscode.commands.registerCommand('codeWiz.addSelectedCode', async () => {
 		const editor = vscode.window.activeTextEditor;
 		if (!editor || editor.selection.isEmpty) {
 			vscode.window.showWarningMessage('请先选中一段代码。');
@@ -129,8 +129,8 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 
 
-	// 菜单功能 将当前文件传到 Codewiz
-	const addCurrentFileCommand = vscode.commands.registerCommand('codewiz.addCurrentFile', async () => {
+	// 菜单功能 将当前文件传到 codeWiz
+	const addCurrentFileCommand = vscode.commands.registerCommand('codeWiz.addCurrentFile', async () => {
 		const editor = vscode.window.activeTextEditor;
 		if (!editor) {
 			vscode.window.showWarningMessage('当前没有打开的文件。');
@@ -152,7 +152,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	context.subscriptions.push(
 		// 统一交给 subscriptions 托管，扩展卸载或停用时会自动释放这些资源。
-		vscode.window.registerWebviewViewProvider(CodewizSidebarProvider.viewType, provider),
+		vscode.window.registerWebviewViewProvider(CodeWizSidebarProvider.viewType, provider),
 		openSidebarCommand,
 		addSelectedCodeCommand,
 		addCurrentFileCommand

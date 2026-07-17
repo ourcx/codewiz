@@ -31,10 +31,10 @@ function App() {
 	return (
 		<div style={styles.page}>
 			<div style={styles.card}>
-				<p style={styles.badge}>Codewiz</p>
+				<p style={styles.badge}>codeWiz</p>
 				<h1 style={styles.title}>{message?.title ?? 'Hello World'}</h1>
 				<p style={styles.description}>
-					{message ? '已收到来自编辑器的内容。' : '右键编辑器后，把选中代码或当前文件发送到 Codewiz。'}
+					{message ? '已收到来自编辑器的内容。' : '右键编辑器后，把选中代码或当前文件发送到 codeWiz。'}
 				</p>
 				<div style={styles.meta}>
 					<div>{message ? baseName(message.fileName) : '等待内容'}</div>
