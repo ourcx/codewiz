@@ -24,6 +24,7 @@ pnpm run format
 pnpm run format:check
 pnpm run check
 pnpm run check:full
+pnpm run test:select
 ```
 
 已接入的提交钩子：
@@ -35,3 +36,4 @@ pnpm run check:full
 
 - `pnpm run check`：面向日常开发，只校验类型和 ESLint
 - `pnpm run check:full`：额外执行 `prettier --check`，适合准备统一全仓格式时使用
+- `pnpm run test:select`：在终端交互式选择要运行的 `vitest` 测试文件
