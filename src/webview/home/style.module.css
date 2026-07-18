@@ -1,0 +1,572 @@
+:global(body) {
+	margin: 0;
+	font-family: var(--vscode-font-family);
+	color: var(--vscode-foreground);
+	background: #111;
+}
+
+:global(*) {
+	box-sizing: border-box;
+}
+
+:global(button),
+:global(input),
+:global(select),
+:global(textarea) {
+	font: inherit;
+}
+
+:global(html),
+:global(body),
+:global(#root) {
+	height: 100%;
+	overflow: hidden;
+}
+
+.page {
+	height: 100vh;
+	padding: 0 16px;
+	color: var(--vscode-foreground);
+	background: #111;
+}
+
+.pageShell {
+	height: 100%;
+	max-width: 880px;
+	margin: 0 auto;
+}
+
+.fixedTop,
+.fixedBottom {
+	position: fixed;
+	left: 16px;
+	right: 16px;
+	margin: 0 auto;
+	background: #111;
+}
+
+.fixedTop {
+	top: 0;
+	max-width: 880px;
+	padding: 16px 0 10px;
+}
+
+.fixedBottom {
+	bottom: 0;
+	max-width: 980px;
+	padding: 8px 0 10px;
+}
+
+.mainViewport {
+	height: 100%;
+	padding: 72px 0 190px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+}
+
+.mainContent {
+	display: flex;
+	flex-direction: column;
+	gap: 25px;
+	width: 100%;
+	max-width: 680px;
+}
+
+.topBar {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.toolbar {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.toolbarButton {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	cursor: pointer;
+	transition: background 120ms ease;
+}
+
+.toolbarButton:hover {
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.toolbarIcon {
+	width: 16px;
+	height: 16px;
+	flex: none;
+}
+
+.heroSection {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: 50px;
+	padding: 0;
+}
+
+.heroLogoWrap {
+	display: grid;
+	place-items: center;
+	width: 64px;
+	height: 64px;
+	border-radius: 8px;
+	background: #151515;
+}
+
+.heroLogo {
+	width: 38px;
+	height: 38px;
+	filter: grayscale(1);
+}
+
+
+.heroEyebrow {
+	margin: 0;
+	font-size: 11px;
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: rgba(255, 255, 255, 0.48);
+}
+
+.heroTitle {
+	margin: 0;
+	font-size: clamp(22px, 3.2vw, 28px);
+	line-height: 1.2;
+	color: #fff;
+}
+
+.heroDescription {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.55;
+	color: rgba(255, 255, 255, 0.62);
+}
+
+
+.composerSection {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.composerSection {
+	gap: 0;
+	width: 100%;
+	max-width: 980px;
+	margin: 0 auto;
+}
+
+.quickActionList {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.quickActionButton {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 4px;
+	width: 100%;
+	padding: 11px 12px 10px;
+	border: none;
+	border-radius: 8px;
+	background: #171717;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: background 120ms ease;
+}
+
+.quickActionButton:hover {
+	background: #1d1d1d;
+}
+
+.quickActionTitle {
+	font-size: 14px;
+	font-weight: 600;
+	color: #fff;
+}
+
+.quickActionDescription {
+	font-size: 11px;
+	line-height: 1.45;
+	color: rgba(255, 255, 255, 0.6);
+}
+
+.contextCard {
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: #151515;
+}
+
+.contextMeta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.contextBadge {
+	padding: 2px 6px;
+	border-radius: 6px;
+	background: #202020;
+	color: #fff;
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.contextMetaText {
+	font-size: 11px;
+	color: rgba(255, 255, 255, 0.54);
+}
+
+.contextSummary,
+.contextEmpty {
+	margin: 0;
+	font-size: 11px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.7);
+}
+
+.composerShell {
+	padding: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	border-radius: 10px;
+	background: #141414;
+}
+
+.composerToolbar {
+	display: flex;
+	flex-wrap: nowrap;
+	gap: 10px;
+	align-items: center;
+}
+
+.selectField {
+	min-width: 0;
+}
+
+.selectFieldCompact {
+	flex: 0 0 164px;
+}
+
+.selectFieldWide {
+	flex: 1 1 0;
+}
+
+.selectWrap {
+	position: relative;
+	display: block;
+	min-width: 0;
+}
+
+.selectTrigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 7px 10px;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	color: var(--vscode-foreground);
+	outline: none;
+	cursor: pointer;
+	transition: background 120ms ease;
+}
+
+.selectTrigger:hover,
+.selectTrigger:focus-visible,
+.selectTriggerOpen {
+	background: rgba(255, 255, 255, 0.03);
+}
+
+.selectTrigger:hover .selectValue,
+.selectTrigger:focus-visible .selectValue,
+.selectTriggerOpen .selectValue {
+	color: #fff;
+}
+
+.selectMeta {
+	flex: none;
+	font-size: 10px;
+	line-height: 1;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: rgba(255, 255, 255, 0.44);
+}
+
+.selectDivider {
+	width: 1px;
+	height: 12px;
+	background: rgba(255, 255, 255, 0.08);
+	flex: none;
+}
+
+.selectIcon {
+	margin-left: auto;
+	width: 12px;
+	height: 12px;
+	color: rgba(255, 255, 255, 0.6);
+	flex: none;
+	transition: transform 120ms ease;
+}
+
+.selectTriggerOpen .selectIcon {
+	transform: rotate(180deg);
+}
+
+.selectValue {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	line-height: 1.4;
+	color: rgba(255, 255, 255, 0.72);
+	text-align: left;
+	flex: 1 1 auto;
+}
+
+.selectDropdown {
+	position: absolute;
+	top: calc(100% + 8px);
+	left: 0;
+	right: 0;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	padding: 4px;
+	border: none;
+	border-radius: 0;
+	background: #161616;
+	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+}
+
+.selectOption {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	padding: 7px 8px;
+	border: none;
+	border-radius: 7px;
+	background: transparent;
+	color: rgba(255, 255, 255, 0.72);
+	text-align: left;
+	cursor: pointer;
+}
+
+.selectOption:hover {
+	background: rgba(255, 255, 255, 0.05);
+	color: #fff;
+}
+
+.selectOptionActive {
+	color: #fff;
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.composerBody {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 8px 6px;
+	border-radius: 8px;
+	background: #181818;
+}
+
+.composerTextarea {
+	width: 100%;
+	border: none;
+	background: transparent;
+	color: var(--vscode-foreground);
+	resize: none;
+	outline: none;
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.composerTextarea::placeholder {
+	color: rgba(255, 255, 255, 0.38);
+}
+
+.composerFooter {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: nowrap;
+}
+
+.shortcutRow {
+	display: flex;
+	flex-wrap: nowrap;
+	gap: 8px;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.shortcutRow::-webkit-scrollbar {
+	display: none;
+}
+
+.shortcutIconButton {
+	display: inline-flex;
+	justify-content: center;
+	align-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: rgba(255, 255, 255, 0.72);
+	cursor: pointer;
+}
+
+.shortcutIconButton:hover {
+	background: #242424;
+	color: #fff;
+}
+
+.shortcutIcon {
+	width: 15px;
+	height: 15px;
+}
+
+.sendButton {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	border: none;
+	border-radius: 6px;
+	background: #f0f0f0;
+	color: #111;
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.sendButtonDisabled {
+	opacity: 0.35;
+	cursor: not-allowed;
+}
+
+.sendIcon {
+	width: 16px;
+	height: 16px;
+}
+
+@media (max-width: 640px) {
+	.page,
+	.fixedTop,
+	.fixedBottom {
+		padding-left: 12px;
+		padding-right: 12px;
+	}
+
+	.topBar {
+		justify-content: flex-end;
+	}
+
+	.toolbar {
+		margin-left: auto;
+		justify-content: flex-end;
+	}
+
+	.mainViewport {
+		padding-top: 104px;
+		padding-bottom: 178px;
+		align-items: flex-start;
+	}
+
+	.composerToolbar {
+		gap: 8px;
+	}
+
+	.selectFieldCompact {
+		flex-basis: 144px;
+	}
+
+	.composerTextarea {
+		font-size: 15px;
+	}
+
+	.composerFooter {
+		gap: 6px;
+	}
+}
+
+@media (max-width: 480px) {
+	.fixedTop {
+		padding-top: 12px;
+		padding-bottom: 8px;
+	}
+
+	.fixedBottom {
+		padding-top: 6px;
+		padding-bottom: 8px;
+	}
+
+	.mainViewport {
+		padding-top: 96px;
+		padding-bottom: 168px;
+	}
+
+	.selectFieldCompact {
+		flex-basis: 132px;
+	}
+
+	.selectValue {
+		font-size: 12px;
+	}
+
+	.composerShell {
+		padding: 7px;
+	}
+
+	.composerBody {
+		padding: 7px 7px 6px;
+	}
+
+	.composerTextarea {
+		font-size: 14px;
+		min-height: 72px;
+	}
+
+	.shortcutIconButton {
+		width: 28px;
+		height: 28px;
+	}
+
+	.sendButton {
+		gap: 6px;
+		padding: 6px 9px;
+	}
+
+	.sendButton span {
+		font-size: 12px;
+	}
+}

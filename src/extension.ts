@@ -61,6 +61,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		const scriptUri = webview.asWebviewUri(
 			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'main.js')
 		);
+		const styleUri = webview.asWebviewUri(
+			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'main.css')
+		);
 		// 每次生成一个随机 nonce，配合 CSP 只允许当前这次注入的脚本执行。
 		const nonce = crypto.randomUUID().replace(/-/g, '');
 
@@ -83,6 +86,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
 	<div id="root"></div>
+	<link rel="stylesheet" href="${styleUri}" />
 	<script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
