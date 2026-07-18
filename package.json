@@ -111,7 +111,10 @@
     "serialize-javascript": "^7.0.6"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.112.1",
+    "@google/generative-ai": "^0.24.1",
     "clsx": "^2.1.1",
+    "openai": "^6.48.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-textarea-autosize": "^8.5.9"
