@@ -16,7 +16,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private view?: vscode.WebviewView;
 	private pendingMessages: SidebarMessage[] = [];
 
-	public constructor(private readonly extensionUri: vscode.Uri) { }
+	public constructor(private readonly extensionUri: vscode.Uri) {}
 
 	public resolveWebviewView(webviewView: vscode.WebviewView) {
 		this.view = webviewView;
@@ -59,10 +59,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 	private getHtml(webview: vscode.Webview) {
 		const scriptUri = webview.asWebviewUri(
-			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'main.js')
+			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'main.js'),
 		);
 		const styleUri = webview.asWebviewUri(
-			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'main.css')
+			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'main.css'),
 		);
 		// 每次生成一个随机 nonce，配合 CSP 只允许当前这次注入的脚本执行。
 		const nonce = crypto.randomUUID().replace(/-/g, '');
@@ -94,7 +94,6 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 }
 
 export function activate(context: vscode.ExtensionContext) {
-	console.log('Congratulations, your extension "codeWiz" is now active!');
 	const provider = new CodeWizSidebarProvider(context.extensionUri);
 
 	// 所有入口命令都先把 codeWiz 侧边栏打开，再决定是否往里面发送数据。
@@ -103,64 +102,67 @@ export function activate(context: vscode.ExtensionContext) {
 		await vscode.commands.executeCommand('workbench.view.extension.codeWiz');
 	};
 
-
 	// 菜单功能 打开侧边栏
 	const openSidebarCommand = vscode.commands.registerCommand('codeWiz.openSidebar', async () => {
 		await revealSidebar();
 	});
 
-
 	// 菜单功能 将选中代码传到 codeWiz
-	const addSelectedCodeCommand = vscode.commands.registerCommand('codeWiz.addSelectedCode', async () => {
-		const editor = vscode.window.activeTextEditor;
-		if (!editor || editor.selection.isEmpty) {
-			vscode.window.showWarningMessage('请先选中一段代码。');
-			return;
-		}
+	const addSelectedCodeCommand = vscode.commands.registerCommand(
+		'codeWiz.addSelectedCode',
+		async () => {
+			const editor = vscode.window.activeTextEditor;
+			if (!editor || editor.selection.isEmpty) {
+				vscode.window.showWarningMessage('请先选中一段代码。');
+				return;
+			}
 
-		const document = editor.document;
-		// 只取当前选区文本，不发送整篇文件。
-		const content = document.getText(editor.selection);
+			const document = editor.document;
+			// 只取当前选区文本，不发送整篇文件。
+			const content = document.getText(editor.selection);
 
-		await revealSidebar();
-		provider.postMessage({
-			type: 'selectedCode',
-			title: '选中代码',
-			fileName: document.fileName,
-			language: document.languageId,
-			content,
-		});
-	});
-
+			await revealSidebar();
+			provider.postMessage({
+				type: 'selectedCode',
+				title: '选中代码',
+				fileName: document.fileName,
+				language: document.languageId,
+				content,
+			});
+		},
+	);
 
 	// 菜单功能 将当前文件传到 codeWiz
-	const addCurrentFileCommand = vscode.commands.registerCommand('codeWiz.addCurrentFile', async () => {
-		const editor = vscode.window.activeTextEditor;
-		if (!editor) {
-			vscode.window.showWarningMessage('当前没有打开的文件。');
-			return;
-		}
+	const addCurrentFileCommand = vscode.commands.registerCommand(
+		'codeWiz.addCurrentFile',
+		async () => {
+			const editor = vscode.window.activeTextEditor;
+			if (!editor) {
+				vscode.window.showWarningMessage('当前没有打开的文件。');
+				return;
+			}
 
-		const document = editor.document;
+			const document = editor.document;
 
-		await revealSidebar();
-		// 当前文件命令会把整篇文件正文发送给侧边栏，用于后续对整文件做分析或处理。
-		provider.postMessage({
-			type: 'currentFile',
-			title: '当前文件',
-			fileName: document.fileName,
-			language: document.languageId,
-			content: document.getText(),
-		});
-	});
+			await revealSidebar();
+			// 当前文件命令会把整篇文件正文发送给侧边栏，用于后续对整文件做分析或处理。
+			provider.postMessage({
+				type: 'currentFile',
+				title: '当前文件',
+				fileName: document.fileName,
+				language: document.languageId,
+				content: document.getText(),
+			});
+		},
+	);
 
 	context.subscriptions.push(
 		// 统一交给 subscriptions 托管，扩展卸载或停用时会自动释放这些资源。
 		vscode.window.registerWebviewViewProvider(CodeWizSidebarProvider.viewType, provider),
 		openSidebarCommand,
 		addSelectedCodeCommand,
-		addCurrentFileCommand
+		addCurrentFileCommand,
 	);
 }
 
-export function deactivate() { }
+export function deactivate() {}

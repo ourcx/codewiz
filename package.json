@@ -1,122 +1,134 @@
 {
-  "name": "codeWiz",
-  "displayName": "codeWiz",
-  "description": "ai coding",
-  "version": "0.0.1",
-  "icon": "src/public/wizard_16.png",
-  "engines": {
-    "vscode": "^1.103.0"
-  },
-  "categories": [
-    "Other"
-  ],
-  "main": "./dist/extension.js",
-  "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "codeWiz",
-          "title": "codeWiz",
-          "icon": "src/public/Wizard.png"
-        }
-      ]
-    },
-    "views": {
-      "codeWiz": [
-        {
-          "id": "codeWiz.sidebar",
-          "icon": "src/public/Wizard.png",
-          "type": "webview",
-          "name": "codeWiz"
-        }
-      ]
-    },
-    "commands": [
-      {
-        "command": "codeWiz.openSidebar",
-        "title": "打开 codeWiz"
-      },
-      {
-        "command": "codeWiz.addSelectedCode",
-        "title": "添加代码"
-      },
-      {
-        "command": "codeWiz.addCurrentFile",
-        "title": "添加文件"
-      }
-    ],
-    "submenus": [
-      {
-        "id": "codeWiz.editorContext",
-        "label": "codeWiz"
-      }
-    ],
-    "menus": {
-      "editor/context": [
-        {
-          "submenu": "codeWiz.editorContext",
-          "when": "editorFocus",
-          "group": "navigation"
-        }
-      ],
-      "codeWiz.editorContext": [
-        {
-          "command": "codeWiz.openSidebar",
-          "when": "editorFocus",
-          "group": "1_open"
-        },
-        {
-          "command": "codeWiz.addSelectedCode",
-          "when": "editorFocus && editorHasSelection",
-          "group": "2_send"
-        },
-        {
-          "command": "codeWiz.addCurrentFile",
-          "when": "editorFocus",
-          "group": "2_send"
-        }
-      ]
-    }
-  },
-  "scripts": {
-    "vscode:prepublish": "pnpm run package",
-    "compile": "pnpm run check-types && pnpm run lint && node esbuild.js",
-    "watch": "npm-run-all -p watch:*",
-    "watch:esbuild": "node esbuild.js --watch",
-    "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
-    "package": "pnpm run check-types && pnpm run lint && node esbuild.js --production",
-    "compile-tests": "tsc -p . --outDir out",
-    "watch-tests": "tsc -p . -w --outDir out",
-    "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run lint",
-    "check-types": "tsc --noEmit",
-    "lint": "eslint src",
-    "test": "vscode-test"
-  },
-  "devDependencies": {
-    "@types/mocha": "^10.0.10",
-    "@types/node": "24.x",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "@types/vscode": "^1.103.0",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^10.5.0",
-    "npm-run-all": "^4.1.5",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.61.1"
-  },
-  "overrides": {
-    "diff": "^8.0.4",
-    "serialize-javascript": "^7.0.6"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^0.112.1",
-    "@google/generative-ai": "^0.24.1",
-    "clsx": "^2.1.1",
-    "openai": "^6.48.0",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
-    "react-textarea-autosize": "^8.5.9"
-  }
+	"name": "codeWiz",
+	"displayName": "codeWiz",
+	"description": "ai coding",
+	"version": "0.0.1",
+	"icon": "src/public/wizard_16.png",
+	"engines": {
+		"vscode": "^1.103.0"
+	},
+	"categories": [
+		"Other"
+	],
+	"main": "./dist/extension.js",
+	"contributes": {
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "codeWiz",
+					"title": "codeWiz",
+					"icon": "src/public/Wizard.png"
+				}
+			]
+		},
+		"views": {
+			"codeWiz": [
+				{
+					"id": "codeWiz.sidebar",
+					"icon": "src/public/Wizard.png",
+					"type": "webview",
+					"name": "codeWiz"
+				}
+			]
+		},
+		"commands": [
+			{
+				"command": "codeWiz.openSidebar",
+				"title": "打开 codeWiz"
+			},
+			{
+				"command": "codeWiz.addSelectedCode",
+				"title": "添加代码"
+			},
+			{
+				"command": "codeWiz.addCurrentFile",
+				"title": "添加文件"
+			}
+		],
+		"submenus": [
+			{
+				"id": "codeWiz.editorContext",
+				"label": "codeWiz"
+			}
+		],
+		"menus": {
+			"editor/context": [
+				{
+					"submenu": "codeWiz.editorContext",
+					"when": "editorFocus",
+					"group": "navigation"
+				}
+			],
+			"codeWiz.editorContext": [
+				{
+					"command": "codeWiz.openSidebar",
+					"when": "editorFocus",
+					"group": "1_open"
+				},
+				{
+					"command": "codeWiz.addSelectedCode",
+					"when": "editorFocus && editorHasSelection",
+					"group": "2_send"
+				},
+				{
+					"command": "codeWiz.addCurrentFile",
+					"when": "editorFocus",
+					"group": "2_send"
+				}
+			]
+		}
+	},
+	"scripts": {
+		"vscode:prepublish": "pnpm run package",
+		"compile": "pnpm run check-types && pnpm run lint && node esbuild.js",
+		"watch": "npm-run-all -p watch:*",
+		"watch:esbuild": "node esbuild.js --watch",
+		"watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
+		"package": "pnpm run check-types && pnpm run lint && node esbuild.js --production",
+		"compile-tests": "tsc -p . --outDir out",
+		"watch-tests": "tsc -p . -w --outDir out",
+		"pretest": "pnpm run compile-tests && pnpm run compile && pnpm run lint",
+		"check-types": "tsc --noEmit",
+		"lint": "eslint .",
+		"lint:fix": "eslint . --fix",
+		"format": "prettier . --write",
+		"format:check": "prettier . --check",
+		"check": "pnpm run check-types && pnpm run lint",
+		"check:full": "pnpm run check && pnpm run format:check",
+		"prepare": "husky",
+		"test": "vscode-test"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"@types/mocha": "^10.0.10",
+		"@types/node": "24.x",
+		"@types/react": "^19.2.17",
+		"@types/react-dom": "^19.2.3",
+		"@types/vscode": "^1.103.0",
+		"@vscode/test-cli": "^0.0.15",
+		"@vscode/test-electron": "^3.0.0",
+		"esbuild": "^0.28.1",
+		"eslint": "^10.5.0",
+		"eslint-config-prettier": "^10.1.8",
+		"globals": "^16.4.0",
+		"husky": "^9.1.7",
+		"lint-staged": "^16.1.2",
+		"npm-run-all": "^4.1.5",
+		"prettier": "^3.6.2",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.61.1"
+	},
+	"overrides": {
+		"diff": "^8.0.4",
+		"serialize-javascript": "^7.0.6"
+	},
+	"dependencies": {
+		"@anthropic-ai/sdk": "^0.112.1",
+		"@google/generative-ai": "^0.24.1",
+		"clsx": "^2.1.1",
+		"openai": "^6.48.0",
+		"react": "^19.2.7",
+		"react-dom": "^19.2.7",
+		"react-textarea-autosize": "^8.5.9"
+	}
 }
