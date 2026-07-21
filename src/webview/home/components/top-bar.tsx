@@ -1,9 +1,11 @@
 import type { HeaderAction } from '../config';
+import { Button } from '../../components/Button';
 import styles from '../style.module.css';
 import { HistoryIcon, PlusIcon, SettingsIcon } from './icons';
 
 type TopBarProps = {
 	actions: HeaderAction[];
+	onAction?: (actionId: HeaderAction['id']) => void;
 };
 
 const iconMap = {
@@ -12,21 +14,23 @@ const iconMap = {
 	settings: SettingsIcon,
 } as const;
 
-export function TopBar({ actions }: TopBarProps) {
+export function TopBar({ actions, onAction }: TopBarProps) {
 	return (
 		<header className={styles.topBar}>
 			<nav className={styles.toolbar} aria-label="首页工具栏">
 				{actions.map((action) => {
 					const Icon = iconMap[action.id as keyof typeof iconMap];
 					return (
-						<button
+						<Button
 							key={action.id}
-							type="button"
 							className={styles.toolbarButton}
 							title={action.description}
+							onClick={() => {
+								onAction?.(action.id);
+							}}
 						>
 							<Icon className={styles.toolbarIcon} />
-						</button>
+						</Button>
 					);
 				})}
 			</nav>

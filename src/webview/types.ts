@@ -1,7 +1,7 @@
-export type SidebarMessage = {
-	type: 'selectedCode' | 'currentFile';
-	title: string;
-	fileName: string;
-	language: string;
-	content: string;
-};
+export type {
+	ExtensionToWebviewMessage,
+	SidebarContextMessage as SidebarMessage,
+	WebviewPage,
+	WebviewState,
+	WebviewToExtensionMessage,
+} from '../shared/webview';

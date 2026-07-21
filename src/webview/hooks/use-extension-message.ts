@@ -1,22 +1,133 @@
 import React from 'react';
 
-import type { SidebarMessage } from '../types';
+import type { ExtensionToWebviewMessage, WebviewState, WebviewToExtensionMessage } from '../types';
 
+// VS Code Webview API 只能获取一次。
+// 这里在模块初始化阶段缓存成单例，避免 React.StrictMode 下重复调用 acquireVsCodeApi。
+//
+// 原理：
+// Webview 页面运行在一个浏览器沙箱里，想和扩展侧通信，必须先拿到 VS Code 注入的 API 对象。
+// 这个对象相当于“消息通道句柄”，后续所有 postMessage 都依赖它。
+// 因为 VS Code 明确限制 acquireVsCodeApi() 只能调用一次，所以这里做成模块级单例。
+const vscodeApi = window.acquireVsCodeApi?.<WebviewToExtensionMessage>();
+
+// Webview 在扩展消息尚未返回前的兜底状态，保证首屏可以安全渲染。
+//
+// 原理：
+// React 首次渲染发生在扩展侧回消息之前，如果没有一份可用的初始状态：
+// - 页面会出现大量 undefined 判断
+// - provider/model/options 这些字段可能导致组件直接报错
+// 所以先给一份“最小可渲染状态”，等扩展侧把真实状态发回来后再整体替换。
+const FALLBACK_STATE: WebviewState = {
+	activePage: 'home',
+	contextMessage: null,
+	llm: {
+		settings: {
+			providerId: 'anthropic',
+			protocol: 'anthropic_messages',
+			model: '',
+			apiKey: '',
+			useCustomBaseUrl: false,
+			baseUrl: '',
+			timeoutMs: 60_000,
+			enableFallback: false,
+		},
+		providers: [],
+		provider: {
+			id: 'anthropic',
+			label: 'Anthropic',
+			description: '',
+			providerType: 'anthropic' as never,
+			defaultProtocol: 'anthropic_messages',
+			supportedProtocols: [],
+			defaultBaseUrl: '',
+			apiKeyLabel: 'API 密钥',
+			apiKeyPlaceholder: '',
+			baseUrlPlaceholder: '',
+			models: [],
+		},
+		selectedModel: undefined,
+		providerOptions: [],
+		protocolOptions: [],
+		modelOptions: [],
+	},
+};
+
+// 统一封装 webview 与扩展侧的消息通信：
+// 1. 接收扩展同步过来的完整状态；
+// 2. 暴露切页、请求设置、保存设置等动作给页面组件使用。
+//
+// 原理：
+// 这个 hook 相当于 webview 侧的“通信适配层”：
+// - 对上，给 React 页面暴露简单的 state / error / action
+// - 对下，负责监听 window message 和调用 vscodeApi.postMessage
+//
+// 这样页面组件就不需要关心：
+// - VS Code API 什么时候拿
+// - message event 怎么绑定和释放
+// - 扩展侧到底回了什么消息类型
 export function useExtensionMessage() {
-	const [message, setMessage] = React.useState<SidebarMessage | null>(null);
+	const [state, setState] = React.useState<WebviewState>(FALLBACK_STATE);
+	const [error, setError] = React.useState<string | null>(null);
 
 	React.useEffect(() => {
-		// 统一在 hook 里接收扩展侧消息，页面组件只消费结果，
-		// 这样后续替换消息来源时，不需要改动首页 UI 结构。
-		const handleMessage = (event: MessageEvent<SidebarMessage>) => {
-			setMessage(event.data);
+		// 所有扩展侧消息都在这里统一接收，页面只消费整理后的 state。
+		//
+		// 原理：
+		// 对 webview 来说，扩展侧返回的数据本质上就是浏览器里的 postMessage 事件。
+		// 这里把底层消息翻译成两个前端状态：
+		// - webview/state -> 刷新整页状态
+		// - webview/error -> 展示错误横幅
+		const handleMessage = (event: MessageEvent<ExtensionToWebviewMessage>) => {
+			if (event.data.type === 'webview/state') {
+				// 扩展侧发来新的完整状态后，直接整体覆盖。
+				// 这种“整包替换”比前端自己拼局部状态更不容易出现不一致。
+				setState(event.data.state);
+				setError(null);
+				return;
+			}
+
+			if (event.data.type === 'webview/error') {
+				// 扩展侧把失败原因显式透传回来，页面只负责展示。
+				setError(event.data.message);
+			}
 		};
 
 		window.addEventListener('message', handleMessage);
+		// 页面挂载后立即通知扩展侧，主动拉取一次最新状态。
+		//
+		// 原理：
+		// Webview 自己并不知道当前 activePage、最近一次上下文、已保存的 LLM 配置是什么，
+		// 所以首次挂载时必须发送一个 ready 信号，让扩展侧把“当前快照”推回来。
+		vscodeApi?.postMessage({ type: 'webview/ready' });
+
 		return () => {
+			// Webview 重新挂载或销毁时，及时解绑监听，避免重复订阅。
 			window.removeEventListener('message', handleMessage);
 		};
 	}, []);
 
-	return message;
+	const postMessage = React.useCallback((message: WebviewToExtensionMessage) => {
+		// 所有发往扩展侧的动作统一走这里，页面组件只表达“意图”，
+		// 比如切页、请求设置、保存设置，真正执行仍由扩展侧完成。
+		vscodeApi?.postMessage(message);
+	}, []);
+
+	return {
+		state,
+		error,
+		navigate(page: WebviewState['activePage']) {
+			// 通知扩展侧切页，而不是由前端本地私自改 activePage，
+			// 这样页面刷新后仍能恢复到扩展侧记录的当前页。
+			postMessage({ type: 'navigation/change', page });
+		},
+		requestSettings() {
+			// 显式向扩展侧拉取最新设置，适合后续做“进入设置页时强制刷新”之类场景。
+			postMessage({ type: 'settings/request' });
+		},
+		saveSettings(settings: WebviewState['llm']['settings']) {
+			// 页面只提交表单草稿，真正的归一化、持久化、安全存储都在扩展侧做。
+			postMessage({ type: 'settings/save', settings });
+		},
+	};
 }

@@ -66,6 +66,12 @@
 	overflow: hidden;
 }
 
+.settingsViewport {
+	height: 100%;
+	padding: 24px 0;
+	overflow-y: auto;
+}
+
 .mainContent {
 	display: flex;
 	flex-direction: column;
@@ -137,7 +143,6 @@
 	filter: grayscale(1);
 }
 
-
 .heroEyebrow {
 	margin: 0;
 	font-size: 11px;
@@ -160,24 +165,22 @@
 	color: rgba(255, 255, 255, 0.62);
 }
 
-
 .composerSection {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 4px;
 }
 
 .composerSection {
 	gap: 0;
 	width: 100%;
-	max-width: 980px;
 	margin: 0 auto;
 }
 
 .quickActionList {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 4px;
 }
 
 .quickActionButton {
@@ -186,7 +189,7 @@
 	align-items: flex-start;
 	gap: 4px;
 	width: 100%;
-	padding: 11px 12px 10px;
+	padding: 8px 12px 10px;
 	border: none;
 	border-radius: 8px;
 	background: #171717;
@@ -246,6 +249,180 @@
 	font-size: 11px;
 	line-height: 1.5;
 	color: rgba(255, 255, 255, 0.7);
+}
+
+.errorBanner {
+	margin: 0;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: rgba(255, 107, 107, 0.12);
+	color: #ffb4b4;
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.settingsPage {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	width: 100%;
+	max-width: 720px;
+	margin: 0 auto;
+	padding-bottom: 32px;
+}
+
+.settingsHeader {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+}
+
+.settingsHeaderActions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.settingsEyebrow {
+	margin: 0 0 8px;
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: rgba(255, 255, 255, 0.46);
+}
+
+.settingsTitle {
+	margin: 0;
+	font-size: 28px;
+	line-height: 1.2;
+	color: #fff;
+}
+
+.settingsCard {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	padding: 18px;
+	border-radius: 14px;
+	background: #151515;
+}
+
+.settingsSectionHeading {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.settingsSectionTitle {
+	margin: 0;
+	font-size: 18px;
+	line-height: 1.3;
+	color: #fff;
+}
+
+.settingsSectionDescription {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.6;
+	color: rgba(255, 255, 255, 0.62);
+}
+
+.formGrid {
+	display: grid;
+	gap: 16px;
+}
+
+.formField {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.fieldLabel {
+	font-size: 13px;
+	font-weight: 600;
+	color: #fff;
+}
+
+.fieldHint {
+	font-size: 12px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.54);
+}
+
+.formInput,
+.formSelect {
+	width: 100%;
+	padding: 10px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 10px;
+	background: #1c1c1c;
+	color: var(--vscode-foreground);
+	outline: none;
+}
+
+.formInput:focus,
+.formSelect:focus {
+	border-color: rgba(119, 200, 255, 0.8);
+}
+
+.toggleRow {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.checkboxLabel {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13px;
+	color: #fff;
+}
+
+.checkboxLabel input {
+	margin: 0;
+}
+
+.helpText {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.6);
+}
+
+.inlineLink {
+	margin-left: 6px;
+	color: #77c8ff;
+	text-decoration: none;
+}
+
+.inlineLink:hover {
+	text-decoration: underline;
+}
+
+.primaryButton,
+.secondaryButton {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 8px 14px;
+	border-radius: 8px;
+	border: none;
+	cursor: pointer;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.primaryButton {
+	background: #2f86d6;
+	color: #fff;
+}
+
+.secondaryButton {
+	background: #222;
+	color: var(--vscode-foreground);
 }
 
 .composerShell {

@@ -1,0 +1,13 @@
+.input {
+	width: 100%;
+	padding: 10px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 10px;
+	background: #1c1c1c;
+	color: var(--vscode-foreground);
+	outline: none;
+}
+
+.input:focus {
+	border-color: rgba(119, 200, 255, 0.8);
+}

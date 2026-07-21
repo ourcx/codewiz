@@ -16,3 +16,13 @@ declare module 'react-textarea-autosize' {
 
 	export default TextareaAutosize;
 }
+
+interface VSCodeWebviewApi<T> {
+	postMessage(message: T): void;
+	getState(): unknown;
+	setState(state: unknown): void;
+}
+
+interface Window {
+	acquireVsCodeApi?: <T = unknown>() => VSCodeWebviewApi<T>;
+}

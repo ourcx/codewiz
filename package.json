@@ -63,17 +63,20 @@
 				{
 					"command": "codeWiz.openSidebar",
 					"when": "editorFocus",
+					"key": "ctrl+shift+c",
 					"group": "1_open"
 				},
 				{
 					"command": "codeWiz.addSelectedCode",
 					"when": "editorFocus && editorHasSelection",
-					"group": "2_send"
+					"key": "ctrl+shift+v",
+					"group": "2_send@1"
 				},
 				{
 					"command": "codeWiz.addCurrentFile",
 					"when": "editorFocus",
-					"group": "2_send"
+					"key": "ctrl+shift+f",
+					"group": "2_send@2"
 				}
 			]
 		}

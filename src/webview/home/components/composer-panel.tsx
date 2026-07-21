@@ -3,8 +3,10 @@ import clsx from 'clsx';
 import TextareaAutosize from 'react-textarea-autosize';
 
 import type { SelectOption, ShortcutAction } from '../config';
+import { Button } from '../../components/Button';
 import styles from '../style.module.css';
-import { ChevronDownIcon, CommandIcon, ContextIcon, FileIcon, ImageIcon, SendIcon } from './icons';
+import { CommandIcon, ContextIcon, FileIcon, ImageIcon, SendIcon } from './icons';
+import { SelectField } from '../../components/SelectField';
 
 type ComposerPanelProps = {
 	modeOptions: SelectOption[];
@@ -23,6 +25,16 @@ export function ComposerPanel({ modeOptions, modelOptions, shortcutActions }: Co
 	const [mode, setMode] = React.useState(modeOptions[0]?.value ?? 'agent');
 	const [model, setModel] = React.useState(modelOptions[0]?.value ?? '');
 	const [input, setInput] = React.useState('');
+
+	React.useEffect(() => {
+		// 设置页切换 provider / model 后，首页底部模型下拉需要自动回退到有效选项。
+		setModel((current) => {
+			if (modelOptions.some((option) => option.value === current)) {
+				return current;
+			}
+			return modelOptions[0]?.value ?? '';
+		});
+	}, [modelOptions]);
 
 	return (
 		<section className={styles.composerSection} aria-label="对话输入区">
@@ -64,118 +76,26 @@ export function ComposerPanel({ modeOptions, modelOptions, shortcutActions }: Co
 								const Icon = shortcutIconMap[action.id as keyof typeof shortcutIconMap];
 
 								return (
-									<button
+									<Button
 										key={action.id}
-										type="button"
 										className={styles.shortcutIconButton}
 										title={action.label}
 										aria-label={action.label}
 									>
 										<Icon className={styles.shortcutIcon} />
-									</button>
+									</Button>
 								);
 							})}
 						</div>
-						<button
-							type="button"
+						<Button
 							className={clsx(styles.sendButton, !input.trim() && styles.sendButtonDisabled)}
 							disabled={!input.trim()}
 						>
 							<SendIcon className={styles.sendIcon} />
-						</button>
+						</Button>
 					</div>
 				</div>
 			</div>
 		</section>
-	);
-}
-
-type SelectFieldProps = {
-	label: string;
-	size?: 'compact' | 'wide';
-	value: string;
-	options: SelectOption[];
-	onChange: (value: string) => void;
-};
-
-function SelectField({ label, size = 'wide', value, options, onChange }: SelectFieldProps) {
-	const [open, setOpen] = React.useState(false);
-	const fieldRef = React.useRef<HTMLDivElement | null>(null);
-	const listboxId = React.useId();
-	const selectedOption = options.find((option) => option.value === value) ?? options[0];
-
-	React.useEffect(() => {
-		if (!open) {
-			return;
-		}
-
-		const handlePointerDown = (event: MouseEvent) => {
-			if (!fieldRef.current?.contains(event.target as Node)) {
-				setOpen(false);
-			}
-		};
-
-		const handleEscape = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				setOpen(false);
-			}
-		};
-
-		window.addEventListener('mousedown', handlePointerDown);
-		window.addEventListener('keydown', handleEscape);
-
-		return () => {
-			window.removeEventListener('mousedown', handlePointerDown);
-			window.removeEventListener('keydown', handleEscape);
-		};
-	}, [open]);
-
-	return (
-		<div
-			className={clsx(
-				styles.selectField,
-				size === 'compact' ? styles.selectFieldCompact : styles.selectFieldWide
-			)}
-			ref={fieldRef}
-		>
-			<div className={styles.selectWrap}>
-				<button
-					type="button"
-					className={clsx(styles.selectTrigger, open && styles.selectTriggerOpen)}
-					aria-label={label}
-					aria-haspopup="listbox"
-					aria-expanded={open}
-					onClick={() => {
-						setOpen((current) => !current);
-					}}
-				>
-					<span className={styles.selectMeta}>{label}</span>
-					<span className={styles.selectDivider} />
-					<span id={listboxId} className={styles.selectValue}>
-						{selectedOption?.label ?? ''}
-					</span>
-					<ChevronDownIcon className={styles.selectIcon} />
-				</button>
-				{open ? (
-					<div className={styles.selectDropdown} role="listbox" aria-label={label}>
-						{options.map((option) => (
-							<button
-								key={option.value}
-								type="button"
-								role="option"
-								aria-selected={option.value === value}
-								className={clsx(styles.selectOption, option.value === value && styles.selectOptionActive)}
-								onClick={() => {
-									onChange(option.value);
-									setOpen(false);
-								}}
-							>
-								{option.label}
-							</button>
-						))}
-					</div>
-				) : null}
-			</div>
-		</div>
 	);
 }
