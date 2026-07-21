@@ -21,6 +21,11 @@ const vscodeApi = window.acquireVsCodeApi?.<WebviewToExtensionMessage>();
 const FALLBACK_STATE: WebviewState = {
 	activePage: 'home',
 	contextMessage: null,
+	// 先给一份空聊天状态，保证首页在扩展侧状态回来前也能稳定渲染。
+	chat: {
+		messages: [],
+		isStreaming: false,
+	},
 	llm: {
 		settings: {
 			providerId: 'anthropic',
@@ -55,7 +60,7 @@ const FALLBACK_STATE: WebviewState = {
 
 // 统一封装 webview 与扩展侧的消息通信：
 // 1. 接收扩展同步过来的完整状态；
-// 2. 暴露切页、请求设置、保存设置等动作给页面组件使用。
+// 2. 暴露切页、请求设置、保存设置、发送消息、停止生成等动作给页面组件使用。
 //
 // 原理：
 // 这个 hook 相当于 webview 侧的“通信适配层”：
@@ -128,6 +133,14 @@ export function useExtensionMessage() {
 		saveSettings(settings: WebviewState['llm']['settings']) {
 			// 页面只提交表单草稿，真正的归一化、持久化、安全存储都在扩展侧做。
 			postMessage({ type: 'settings/save', settings });
+		},
+		sendChat(message: string, model: string) {
+			// 聊天发送也只表达“我要发什么”，真正请求 LLM、维护流式状态都交给扩展侧。
+			postMessage({ type: 'chat/send', message, model });
+		},
+		stopChat() {
+			// 停止生成直接通知扩展侧中止 AbortController，对前端来说不需要感知 src/chat 的取消细节。
+			postMessage({ type: 'chat/stop' });
 		},
 	};
 }

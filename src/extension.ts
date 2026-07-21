@@ -6,7 +6,10 @@ import {
 	normalizeLLMSettings,
 	type LLMSettings,
 } from './integrations/llm/settings.js';
+import { createLLMClient } from './integrations/llm/index.js';
+import type { LLMMessage } from './chat/basics/message.js';
 import type {
+	ChatMessageState,
 	ExtensionToWebviewMessage,
 	SidebarContextMessage,
 	WebviewPage,
@@ -45,6 +48,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private latestContextMessage: SidebarContextMessage | null = null;
 	// 扩展侧维护当前页面路由，webview 刷新后可以重新恢复到正确页面。
 	private activePage: WebviewPage = 'home';
+	// 聊天记录和生成状态也放在扩展侧，避免 webview 刷新后丢失当前会话。
+	private chatMessages: ChatMessageState[] = [];
+	private isStreaming = false;
+	private activeChatAbortController?: AbortController;
 
 	public constructor(
 		private readonly extensionUri: vscode.Uri,
@@ -113,6 +120,12 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					await this.saveSettings(message.settings);
 					await this.postState();
 					return;
+				case 'chat/send':
+					await this.sendMessage(message);
+					return;
+				case 'chat/stop':
+					await this.stopMessage();
+					return;
 				default:
 					return;
 			}
@@ -152,6 +165,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		return {
 			activePage: this.activePage,
 			contextMessage: this.latestContextMessage,
+			chat: {
+				messages: this.chatMessages,
+				isStreaming: this.isStreaming,
+			},
 			llm: buildLLMConfigurationViewModel(settings),
 		};
 	}
@@ -221,6 +238,219 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// - 统一错误包装
 		// 就不需要去全文件搜 postMessage。
 		await this.view.webview.postMessage(message);
+	}
+
+	/**
+	 * 发送用户消息到 LLM 模型
+	 * @param message 用户消息
+	 * @returns
+	 */
+	private async sendMessage(message: Extract<WebviewToExtensionMessage, { type: 'chat/send' }>) {
+		// sendMessage 是“页面发起对话”的真正入口：
+		// 1. 先把用户消息和一个空的 assistant 占位消息塞进状态；
+		// 2. 再调用 src/chat 的 streamChat；
+		// 3. 收到 text_delta 后持续覆盖 assistant 占位消息内容。
+		const prompt = message.message.trim();
+		//// TODO 这里是后面要修改的
+		if (!prompt) {
+			return;
+		}
+
+		if (this.isStreaming) {
+			await this.postWebviewMessage({
+				type: 'webview/error',
+				message: '当前正在生成回复，请先等待完成或点击停止。',
+			});
+			return;
+		}
+
+		const savedSettings = await this.getSettings();
+		const settings = normalizeLLMSettings({
+			...savedSettings,
+			model: message.model || savedSettings.model,
+		});
+
+		if (!settings.model) {
+			await this.postWebviewMessage({
+				type: 'webview/error',
+				message: '请先在设置页选择一个可用模型。',
+			});
+			return;
+		}
+
+		const userMessageId = crypto.randomUUID();
+		const assistantMessageId = crypto.randomUUID();
+
+		this.chatMessages = [
+			...this.chatMessages,
+			{
+				id: userMessageId,
+				role: 'user',
+				content: prompt,
+				status: 'done',
+				model: settings.model,
+			},
+			{
+				id: assistantMessageId,
+				role: 'assistant',
+				content: '',
+				status: 'streaming',
+				model: settings.model,
+			},
+		];
+		this.isStreaming = true;
+		await this.postState();
+
+		const abortController = new AbortController();
+		this.activeChatAbortController = abortController;
+		const client = createLLMClient(settings, {
+			enableFallback: settings.enableFallback,
+		});
+
+		try {
+			// 这里直接消费 src/chat 的统一流式事件，不和具体厂商协议耦合。
+			for await (const event of client.streamChat({
+				model: settings.model,
+				messages: this.buildChatRequestMessages(),
+				signal: abortController.signal,
+			})) {
+				if (event.type === 'text_delta') {
+					// 每拿到一个增量 token，就把 assistant 消息内容向后追加，再把完整 state 推回 webview。
+					this.updateChatMessage(assistantMessageId, (current) => ({
+						...current,
+						content: current.content + event.delta,
+						status: 'streaming',
+					}));
+					await this.postState();
+					continue;
+				}
+
+				if (event.type === 'done') {
+					// done 事件表示 provider 已经结束流式输出，这里把消息状态收敛成最终完成态。
+					this.updateChatMessage(assistantMessageId, (current) => ({
+						...current,
+						content: event.response.content || current.content,
+						status: 'done',
+					}));
+					await this.postState();
+					continue;
+				}
+
+				if (event.type === 'error') {
+					// provider 主动返回错误事件时，既要更新消息状态，也要给页面一条错误横幅。
+					this.updateChatMessage(assistantMessageId, (current) => ({
+						...current,
+						content: current.content || event.error.message,
+						status: 'error',
+					}));
+					await this.postState();
+					await this.postWebviewMessage({
+						type: 'webview/error',
+						message: event.error.message,
+					});
+				}
+			}
+		} catch (error) {
+			if (abortController.signal.aborted) {
+				this.updateChatMessage(assistantMessageId, (current) => ({
+					...current,
+					status: current.content.trim() ? 'done' : 'error',
+					content: current.content.trim() ? current.content : '已停止生成。',
+				}));
+				return;
+			}
+
+			const errorMessage = error instanceof Error ? error.message : '请求模型失败，请稍后重试。';
+			this.updateChatMessage(assistantMessageId, (current) => ({
+				...current,
+				content: current.content || errorMessage,
+				status: 'error',
+			}));
+			await this.postWebviewMessage({
+				type: 'webview/error',
+				message: errorMessage,
+			});
+		} finally {
+			if (this.activeChatAbortController === abortController) {
+				this.activeChatAbortController = undefined;
+			}
+			this.isStreaming = false;
+			this.updateChatMessage(assistantMessageId, (current) => {
+				if (current.status !== 'streaming') {
+					return current;
+				}
+				return {
+					...current,
+					status: current.content.trim() ? 'done' : 'error',
+					content: current.content.trim() ? current.content : '模型没有返回内容。',
+				};
+			});
+			await this.postState();
+		}
+	}
+
+	/**
+	 * 停止当前正在生成的回复
+	 */
+	private async stopMessage() {
+		// 停止按钮只做一件事：中止当前 AbortController。
+		// 真正的状态收尾统一放在 sendMessage 的 finally 里，避免分散处理。
+		this.activeChatAbortController?.abort();
+	}
+
+	/**
+	 * 构建聊天请求消息
+	 * @returns 聊天请求消息
+	 */
+	private buildChatRequestMessages(): LLMMessage[] {
+		// 发给模型的 messages 由“编辑器上下文 + 历史聊天消息”两部分组成。
+		// 这样模型既能看到用户刚选中的代码，也能看到当前对话历史。
+		const messages: LLMMessage[] = [];
+
+		if (this.latestContextMessage) {
+			messages.push({
+				role: 'system',
+				content: [
+					'You are helping the user inside a VS Code sidebar.',
+					'Use the following editor context when it is relevant.',
+					`Context Type: ${this.latestContextMessage.title}`,
+					`File: ${this.latestContextMessage.fileName}`,
+					`Language: ${this.latestContextMessage.language}`,
+					'Context Content:',
+					this.latestContextMessage.content,
+				].join('\n'),
+			});
+		}
+
+		for (const message of this.chatMessages) {
+			if (!message.content.trim()) {
+				continue;
+			}
+			if (message.status === 'error') {
+				continue;
+			}
+			messages.push({
+				role: message.role,
+				content: message.content,
+			});
+		}
+
+		return messages;
+	}
+
+	/**
+	 * 更新聊天消息状态
+	 * @param messageId 消息 ID
+	 * @param updater 更新函数，接收当前消息状态，返回新的状态
+	 */
+	private updateChatMessage(
+		messageId: string,
+		updater: (message: ChatMessageState) => ChatMessageState,
+	) {
+		// 统一通过 id 更新某一条消息，避免在多个流式分支里手写重复 map 逻辑。
+		this.chatMessages = this.chatMessages.map((message) =>
+			message.id === messageId ? updater(message) : message,
+		);
 	}
 
 	private getHtml(webview: vscode.Webview) {

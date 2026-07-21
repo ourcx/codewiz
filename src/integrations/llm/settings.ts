@@ -308,8 +308,13 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 	const protocol = provider.supportedProtocols.some((item) => item.value === input.protocol)
 		? (input.protocol ?? provider.defaultProtocol)
 		: provider.defaultProtocol;
-	const selectedModel =
-		provider.models.find((item) => item.value === input.model) ?? provider.models[0];
+	const rawModel = input.model?.trim() ?? '';
+	const selectedModel = provider.models.find((item) => item.value === rawModel);
+	// 模型优先使用用户明确输入的值：
+	// - 如果命中了 provider 预设，就继续走预设模型
+	// - 如果是非预设值，也保留它，便于对接兼容网关上的自定义模型名
+	// - 只有完全没填时才回退到 provider 默认模型
+	const model = rawModel || provider.models[0]?.value || '';
 	const useCustomBaseUrl = input.useCustomBaseUrl ?? DEFAULT_LLM_SETTINGS.useCustomBaseUrl;
 	// 允许用户自定义请求地址，但空值时仍然退回 provider 默认地址，避免保存出无效配置。
 	const baseUrl = useCustomBaseUrl
@@ -319,7 +324,7 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 	return {
 		providerId: provider.id,
 		protocol,
-		model: selectedModel?.value ?? '',
+		model: selectedModel?.value ?? model,
 		apiKey: input.apiKey ?? '',
 		useCustomBaseUrl,
 		baseUrl,
@@ -334,6 +339,20 @@ export function buildLLMConfigurationViewModel(
 	const settings = normalizeLLMSettings(input);
 	const provider = getProviderPreset(settings.providerId);
 	const selectedModel = getModelPreset(settings);
+	const modelOptions = provider.models.map((item) => ({
+		value: item.value,
+		label: item.label,
+		description: item.description,
+	}));
+
+	// 如果当前保存的是自定义模型，把它也拼回 options，避免首页下拉无法展示当前值。
+	if (settings.model && !selectedModel) {
+		modelOptions.unshift({
+			value: settings.model,
+			label: `自定义: ${settings.model}`,
+			description: '当前使用的是手动输入的模型 ID。',
+		});
+	}
 
 	return {
 		settings,
@@ -346,11 +365,7 @@ export function buildLLMConfigurationViewModel(
 			description: item.description,
 		})),
 		protocolOptions: provider.supportedProtocols,
-		modelOptions: provider.models.map((item) => ({
-			value: item.value,
-			label: item.label,
-			description: item.description,
-		})),
+		modelOptions,
 	};
 }
 

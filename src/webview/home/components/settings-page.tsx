@@ -16,16 +16,31 @@ type SettingsPageProps = {
 // 真正的持久化由扩展侧处理，这样页面层保持纯 UI。
 export function SettingsPage({ viewModel, onBack, onSave }: SettingsPageProps) {
 	const [settings, setSettings] = React.useState<LLMSettings>(viewModel.settings);
+	const CUSTOM_MODEL_OPTION_VALUE = '__custom_model__';
+	const [useCustomModel, setUseCustomModel] = React.useState(false);
 
 	React.useEffect(() => {
 		// 扩展侧下发新配置后，页面表单需要同步刷新。
 		setSettings(viewModel.settings);
+		setUseCustomModel(false);
 	}, [viewModel]);
 
 	const providerMeta =
 		viewModel.providers.find((provider) => provider.id === settings.providerId) ??
 		viewModel.provider;
 	const modelOptions = providerMeta.models;
+	const isCustomModel =
+		Boolean(settings.model.trim()) &&
+		!modelOptions.some((option) => option.value === settings.model);
+	const showCustomModelInput = useCustomModel || isCustomModel;
+	const modelSelectOptions = [
+		...modelOptions,
+		{
+			value: CUSTOM_MODEL_OPTION_VALUE,
+			label: '自定义模型',
+			description: '手动填写兼容网关里的模型 ID。',
+		},
+	];
 
 	const updateSettings = (patch: Partial<LLMSettings>) => {
 		// 统一做局部更新，避免每个字段都手写一份 setState 合并逻辑。
@@ -90,6 +105,7 @@ export function SettingsPage({ viewModel, onBack, onSave }: SettingsPageProps) {
 									useCustomBaseUrl: false,
 									baseUrl: nextProvider?.defaultBaseUrl ?? '',
 								});
+								setUseCustomModel(false);
 							}}
 						/>
 					</FormField>
@@ -105,18 +121,39 @@ export function SettingsPage({ viewModel, onBack, onSave }: SettingsPageProps) {
 						/>
 					</FormField>
 
-					<FormField label="模型" description="对话默认会使用这里选中的模型。">
+					<FormField
+						label="模型"
+						description="可以直接选预设模型，也可以切到自定义模型手动填写模型 ID。"
+					>
 						<SelectField
 							label="模型"
 							ariaLabel="模型"
 							showLabel={false}
 							size="wide"
-							value={settings.model}
-							options={modelOptions}
+							value={showCustomModelInput ? CUSTOM_MODEL_OPTION_VALUE : settings.model}
+							options={modelSelectOptions}
 							onChange={(nextValue) => {
+								if (nextValue === CUSTOM_MODEL_OPTION_VALUE) {
+									// 自定义模型是一个 UI 模式切换，不能只依赖 model 值本身判断，
+									// 否则在用户还没来得及输入前会立刻退回预设模式。
+									setUseCustomModel(true);
+									return;
+								}
+
+								setUseCustomModel(false);
 								updateSettings({ model: nextValue });
 							}}
 						/>
+						{showCustomModelInput ? (
+							<TextInput
+								type="text"
+								placeholder="例如 gpt-4.1-nano 或你的自定义部署名"
+								value={settings.model}
+								onChange={(value) => {
+									updateSettings({ model: value });
+								}}
+							/>
+						) : null}
 					</FormField>
 
 					<div className={styles.toggleRow}>
