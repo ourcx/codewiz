@@ -19,6 +19,9 @@ export interface ChatMessageState {
 	id: string;
 	role: ChatMessageRole;
 	content: string;
+	// createdAt 用于把聊天消息和工具调用合并成一个统一时间线。
+	// Webview 不自己造顺序，只消费扩展侧给出的稳定顺序字段。
+	createdAt: number;
 	// streaming 表示 LLM 还在持续回传 token；done/error 用于页面渲染最终状态。
 	status?: 'streaming' | 'done' | 'error';
 	// 记录本轮消息对应的模型，便于页面上展示当前回复来自哪个模型。
@@ -31,11 +34,69 @@ export interface ChatState {
 	isStreaming: boolean;
 }
 
+// 工具调用在 UI 里的生命周期状态。
+// 原理：
+// LLM 只会告诉我们“我要调用某个 tool”，但页面需要知道这次调用现在处于哪个阶段：
+// - pending_approval：等用户点允许/拒绝
+// - running：用户已允许，handler 正在执行
+// - done/error/denied：执行完成、失败或被用户拒绝
+export type ToolExecutionStatus = 'pending_approval' | 'running' | 'done' | 'error' | 'denied';
+
+// 独立的工具结果展示模型。
+// 先支持 text / json 两种展示，后续接 terminal/rag/mcp 时可以继续扩展新的视图类型。
+export type ToolResultView =
+	| {
+			// 纯文本结果，适合 terminal stdout、简单工具返回值。
+			type: 'text';
+			text: string;
+	  }
+	| {
+			// JSON 结果，适合 RAG 命中列表、MCP 结构化返回、内部对象。
+			type: 'json';
+			json: string;
+	  };
+
+// 待用户审批的工具调用。
+// 这份状态只服务于“审批卡片”，审批完成后会从 pendingApprovals 移除。
+export interface ToolApprovalRequestState {
+	// 与本次 tool_call id 对齐，webview 点按钮时用它回传审批结果。
+	id: string;
+	toolName: string;
+	// 参数只给预览，不直接暴露原始对象，避免 React 侧还要做序列化兜底。
+	argsPreview: string;
+	summary: string;
+}
+
+// 工具执行记录。
+// 这份状态服务于“工具结果面板”，即使审批卡片消失，执行记录仍然可以保留给用户查看。
+export interface ToolExecutionState {
+	// 使用 tool_call id 做主键，避免同一个工具被连续调用时状态串线。
+	id: string;
+	// createdAt 记录这次 tool_call 首次被模型发起的时间，用来插入对话时间线。
+	createdAt: number;
+	toolName: string;
+	category: 'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp';
+	status: ToolExecutionStatus;
+	argsPreview: string;
+	// 流式工具的运行中输出，比如 terminal stdout/stderr。
+	liveOutput?: string;
+	// 最终结果的展示模型，后续可以继续扩展为 table/diff/terminal/ragHits 等类型。
+	resultView?: ToolResultView;
+}
+
+// 工具面板的完整状态，由扩展侧统一维护。
+// pendingApprovals 和 executions 分开，是为了让“审批动作”和“执行历史展示”解耦。
+export interface ToolPanelState {
+	pendingApprovals: ToolApprovalRequestState[];
+	executions: ToolExecutionState[];
+}
+
 // webview 的完整页面状态，由扩展侧统一组装并下发。
 export interface WebviewState {
 	activePage: WebviewPage;
 	contextMessage: SidebarContextMessage | null;
 	chat: ChatState;
+	tools: ToolPanelState;
 	llm: LLMConfigurationViewModel;
 }
 
@@ -76,4 +137,11 @@ export type WebviewToExtensionMessage =
 	| {
 			// 停止当前流式生成。
 			type: 'chat/stop';
+	  }
+	| {
+			// webview 把用户对工具调用的审批结果发回扩展侧。
+			// 扩展侧收到后会 resolve 对应 Promise，让 agent loop 继续或拒绝执行。
+			type: 'tool/approval-response';
+			requestId: string;
+			approved: boolean;
 	  };

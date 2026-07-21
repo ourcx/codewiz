@@ -1,6 +1,10 @@
 import React from 'react';
 
-import type { ExtensionToWebviewMessage, WebviewState, WebviewToExtensionMessage } from '../types';
+import type {
+	ExtensionToWebviewMessage,
+	WebviewState,
+	WebviewToExtensionMessage,
+} from '../../shared/webview';
 
 // VS Code Webview API 只能获取一次。
 // 这里在模块初始化阶段缓存成单例，避免 React.StrictMode 下重复调用 acquireVsCodeApi。
@@ -18,45 +22,51 @@ const vscodeApi = window.acquireVsCodeApi?.<WebviewToExtensionMessage>();
 // - 页面会出现大量 undefined 判断
 // - provider/model/options 这些字段可能导致组件直接报错
 // 所以先给一份“最小可渲染状态”，等扩展侧把真实状态发回来后再整体替换。
-const FALLBACK_STATE: WebviewState = {
-	activePage: 'home',
-	contextMessage: null,
-	// 先给一份空聊天状态，保证首页在扩展侧状态回来前也能稳定渲染。
-	chat: {
-		messages: [],
-		isStreaming: false,
-	},
-	llm: {
-		settings: {
-			providerId: 'anthropic',
-			protocol: 'anthropic_messages',
-			model: '',
-			apiKey: '',
-			useCustomBaseUrl: false,
-			baseUrl: '',
-			timeoutMs: 60_000,
-			enableFallback: false,
+function createFallbackState(): WebviewState {
+	return {
+		activePage: 'home',
+		contextMessage: null,
+		// 先给一份空聊天状态，保证首页在扩展侧状态回来前也能稳定渲染。
+		chat: {
+			messages: [],
+			isStreaming: false,
 		},
-		providers: [],
-		provider: {
-			id: 'anthropic',
-			label: 'Anthropic',
-			description: '',
-			providerType: 'anthropic' as never,
-			defaultProtocol: 'anthropic_messages',
-			supportedProtocols: [],
-			defaultBaseUrl: '',
-			apiKeyLabel: 'API 密钥',
-			apiKeyPlaceholder: '',
-			baseUrlPlaceholder: '',
-			models: [],
+		tools: {
+			pendingApprovals: [],
+			executions: [],
 		},
-		selectedModel: undefined,
-		providerOptions: [],
-		protocolOptions: [],
-		modelOptions: [],
-	},
-};
+		llm: {
+			settings: {
+				providerId: 'anthropic',
+				protocol: 'anthropic_messages',
+				model: '',
+				apiKey: '',
+				useCustomBaseUrl: false,
+				baseUrl: '',
+				timeoutMs: 60_000,
+				enableFallback: false,
+			},
+			providers: [],
+			provider: {
+				id: 'anthropic',
+				label: 'Anthropic',
+				description: '',
+				providerType: 'anthropic' as never,
+				defaultProtocol: 'anthropic_messages',
+				supportedProtocols: [],
+				defaultBaseUrl: '',
+				apiKeyLabel: 'API 密钥',
+				apiKeyPlaceholder: '',
+				baseUrlPlaceholder: '',
+				models: [],
+			},
+			selectedModel: undefined,
+			providerOptions: [],
+			protocolOptions: [],
+			modelOptions: [],
+		},
+	};
+}
 
 // 统一封装 webview 与扩展侧的消息通信：
 // 1. 接收扩展同步过来的完整状态；
@@ -72,7 +82,7 @@ const FALLBACK_STATE: WebviewState = {
 // - message event 怎么绑定和释放
 // - 扩展侧到底回了什么消息类型
 export function useExtensionMessage() {
-	const [state, setState] = React.useState<WebviewState>(FALLBACK_STATE);
+	const [state, setState] = React.useState<WebviewState>(() => createFallbackState());
 	const [error, setError] = React.useState<string | null>(null);
 
 	React.useEffect(() => {
@@ -141,6 +151,14 @@ export function useExtensionMessage() {
 		stopChat() {
 			// 停止生成直接通知扩展侧中止 AbortController，对前端来说不需要感知 src/chat 的取消细节。
 			postMessage({ type: 'chat/stop' });
+		},
+		approveToolCall(requestId: string) {
+			// 审批按钮只回传“用户决定”，真正的继续执行、拒绝回填都在扩展侧处理。
+			postMessage({ type: 'tool/approval-response', requestId, approved: true });
+		},
+		denyToolCall(requestId: string) {
+			// webview 不直接改本地工具状态，而是交给扩展侧统一更新 pending/execution 两份状态。
+			postMessage({ type: 'tool/approval-response', requestId, approved: false });
 		},
 	};
 }

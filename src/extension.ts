@@ -7,15 +7,22 @@ import {
 	type LLMSettings,
 } from './integrations/llm/settings.js';
 import { createLLMClient } from './integrations/llm/index.js';
+import { PRODUCT_INFORMATION } from './integrations/prompt/PRODUCT_INFORMATION.js';
+import { makeBuiltinEchoTool, runAgent, ToolRegistry } from './agent/index.js';
+import type { AgentTool } from './agent/index.js';
 import type { LLMMessage } from './chat/basics/message.js';
 import type {
 	ChatMessageState,
 	ExtensionToWebviewMessage,
 	SidebarContextMessage,
+	ToolApprovalRequestState,
+	ToolExecutionState,
+	ToolResultView,
 	WebviewPage,
 	WebviewState,
 	WebviewToExtensionMessage,
 } from './shared/webview';
+import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.js';
 
 // 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
@@ -52,11 +59,24 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private chatMessages: ChatMessageState[] = [];
 	private isStreaming = false;
 	private activeChatAbortController?: AbortController;
+	// ToolRegistry 存放 agent 可调用的内部工具；LLM 只能看到 schema，handler 只在扩展侧执行。
+	private readonly toolRegistry = new ToolRegistry();
+	// 工具执行历史用于渲染独立工具面板，和聊天气泡分离，方便后续扩展 terminal/rag/mcp 的不同展示。
+	private toolExecutions: ToolExecutionState[] = [];
+	// 待审批列表只表示“当前需要用户处理”的请求，用户允许/拒绝后会从这里移除。
+	private pendingToolApprovals: ToolApprovalRequestState[] = [];
+	// 审批是异步 UI 行为：agent loop 需要暂停等待用户点击。
+	// 这里用 requestId -> resolver 保存 Promise 的继续执行入口。
+	private readonly toolApprovalResolvers = new Map<string, (approved: boolean) => void>();
 
 	public constructor(
 		private readonly extensionUri: vscode.Uri,
 		private readonly extensionContext: vscode.ExtensionContext,
-	) {}
+	) {
+		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
+		// 真实 terminal/rag/mcp 等工具层后续由外部 provider 按你的方案继续挂进来。
+		this.toolRegistry.register(makeBuiltinEchoTool());
+	}
 
 	public resolveWebviewView(webviewView: vscode.WebviewView) {
 		// VS Code 在侧边栏真正显示时才会调用这里；
@@ -126,6 +146,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				case 'chat/stop':
 					await this.stopMessage();
 					return;
+				case 'tool/approval-response':
+					await this.handleToolApprovalResponse(message.requestId, message.approved);
+					return;
 				default:
 					return;
 			}
@@ -168,6 +191,11 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			chat: {
 				messages: this.chatMessages,
 				isStreaming: this.isStreaming,
+			},
+			tools: {
+				// 工具面板状态也放在完整 WebviewState 里，页面每次只消费一份统一快照。
+				pendingApprovals: this.pendingToolApprovals,
+				executions: this.toolExecutions,
 			},
 			llm: buildLLMConfigurationViewModel(settings),
 		};
@@ -287,6 +315,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				id: userMessageId,
 				role: 'user',
 				content: prompt,
+				createdAt: Date.now(),
 				status: 'done',
 				model: settings.model,
 			},
@@ -294,6 +323,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				id: assistantMessageId,
 				role: 'assistant',
 				content: '',
+				createdAt: Date.now() + 1,
 				status: 'streaming',
 				model: settings.model,
 			},
@@ -308,48 +338,66 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		});
 
 		try {
-			// 这里直接消费 src/chat 的统一流式事件，不和具体厂商协议耦合。
-			for await (const event of client.streamChat({
+			// 这里不再直接调用 streamChat，而是走 AgentToolLayer：
+			// runAgent 会把 tools 暴露给 LLM，并在收到 tool_call 后执行 handler 再回填结果。
+			await runAgent(client, this.toolRegistry, {
 				model: settings.model,
 				messages: this.buildChatRequestMessages(),
 				signal: abortController.signal,
-			})) {
-				if (event.type === 'text_delta') {
+				metadata: {
+					source: 'codeWiz.sidebar',
+				},
+				onTextDelta: async (delta) => {
 					// 每拿到一个增量 token，就把 assistant 消息内容向后追加，再把完整 state 推回 webview。
 					this.updateChatMessage(assistantMessageId, (current) => ({
 						...current,
-						content: current.content + event.delta,
+						content: current.content + delta,
 						status: 'streaming',
 					}));
 					await this.postState();
-					continue;
-				}
-
-				if (event.type === 'done') {
-					// done 事件表示 provider 已经结束流式输出，这里把消息状态收敛成最终完成态。
-					this.updateChatMessage(assistantMessageId, (current) => ({
-						...current,
-						content: event.response.content || current.content,
-						status: 'done',
-					}));
-					await this.postState();
-					continue;
-				}
-
-				if (event.type === 'error') {
-					// provider 主动返回错误事件时，既要更新消息状态，也要给页面一条错误横幅。
-					this.updateChatMessage(assistantMessageId, (current) => ({
-						...current,
-						content: current.content || event.error.message,
-						status: 'error',
-					}));
-					await this.postState();
-					await this.postWebviewMessage({
-						type: 'webview/error',
-						message: event.error.message,
+				},
+				onToolCall: async (tool, args, toolCallId, requiresApproval) => {
+					// 模型一旦发出 tool_call，就先落一条执行记录。
+					// 这样即使后面还在等审批，用户也能看到“AI 想调用什么工具、参数是什么”。
+					this.upsertToolExecution({
+						id: toolCallId,
+						createdAt: Date.now(),
+						toolName: tool.name,
+						category: tool.category,
+						status: requiresApproval ? 'pending_approval' : 'running',
+						argsPreview: this.stringifyForPreview(args),
 					});
-				}
-			}
+					await this.postState();
+				},
+				onToolChunk: async (_tool, chunk, toolCallId) => {
+					// 流式工具会通过 ctx.stream 持续吐 chunk。
+					// 这里把 chunk 追加到对应 tool_call 的 liveOutput，工具面板就能实时刷新。
+					this.updateToolExecution(toolCallId, (current) => ({
+						...current,
+						status: 'running',
+						liveOutput: `${current.liveOutput ?? ''}${chunk}`,
+					}));
+					await this.postState();
+				},
+				onToolResult: async (_tool, result, toolCallId) => {
+					// handler 返回最终结果后，把原始结果转换成 UI 可展示的 ToolResultView。
+					// 当前只有 text/json 两种，后续可以在 buildToolResultView 里扩展 terminal/diff/table。
+					this.updateToolExecution(toolCallId, (current) => ({
+						...current,
+						status: this.isToolErrorResult(result) ? 'error' : 'done',
+						resultView: this.buildToolResultView(result),
+					}));
+					await this.postState();
+				},
+				onToolStart: async (tool, args, toolCallId) => {
+					// approval 为 never 的工具直接执行；其它工具统一走 webview 可见审批。
+					if (tool.approval === 'never') {
+						return true;
+					}
+
+					return this.requestToolApproval(tool, args, toolCallId);
+				},
+			});
 		} catch (error) {
 			if (abortController.signal.aborted) {
 				this.updateChatMessage(assistantMessageId, (current) => ({
@@ -396,6 +444,63 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 停止按钮只做一件事：中止当前 AbortController。
 		// 真正的状态收尾统一放在 sendMessage 的 finally 里，避免分散处理。
 		this.activeChatAbortController?.abort();
+		// 如果 agent loop 正卡在“等待用户审批”，停止生成时必须把这些 Promise 解开。
+		// 否则 runAgent 会一直等用户点击，导致本轮对话无法真正结束。
+		for (const [requestId, resolver] of this.toolApprovalResolvers) {
+			resolver(false);
+			this.toolApprovalResolvers.delete(requestId);
+		}
+		this.pendingToolApprovals = [];
+	}
+
+	private async handleToolApprovalResponse(requestId: string, approved: boolean) {
+		// 用户在 webview 工具面板里点击允许/拒绝后，会回到这里。
+		// 这里只移除“是否显示审批按钮”的 pending 状态，执行卡片本身仍保留在 executions 里。
+		// 然后 resolve 对应 Promise，让 runAgent 继续执行或写入 user_denied。
+		this.pendingToolApprovals = this.pendingToolApprovals.filter((item) => item.id !== requestId);
+		const resolver = this.toolApprovalResolvers.get(requestId);
+		this.toolApprovalResolvers.delete(requestId);
+		resolver?.(approved);
+
+		this.updateToolExecution(requestId, (current) => ({
+			...current,
+			status: approved ? 'running' : 'denied',
+		}));
+		await this.postState();
+	}
+
+	private async requestToolApproval(
+		tool: AgentTool,
+		args: Record<string, unknown>,
+		requestId: string,
+	): Promise<boolean> {
+		// requestToolApproval 会把“同步函数调用”变成“等待 UI 的异步流程”：
+		// 1. 创建审批按钮状态；
+		// 2. 推送给 webview 展示；
+		// 3. 返回一个 Promise；
+		// 4. 等 handleToolApprovalResponse 在用户点击后 resolve。
+		const approval: ToolApprovalRequestState = {
+			id: requestId,
+			toolName: tool.name,
+			argsPreview: this.stringifyForPreview(args),
+			summary: `${tool.name} 需要你的批准后才能执行。`,
+		};
+		this.pendingToolApprovals = [...this.pendingToolApprovals, approval];
+		this.upsertToolExecution({
+			id: requestId,
+			createdAt: Date.now(),
+			toolName: tool.name,
+			category: tool.category,
+			status: 'pending_approval',
+			argsPreview: this.stringifyForPreview(args),
+		});
+		await this.postState();
+
+		return new Promise((resolve) => {
+			// resolver 保存下来后，agent loop 会停在 await 处；
+			// webview 回传审批结果时再取出来调用。
+			this.toolApprovalResolvers.set(requestId, resolve);
+		});
 	}
 
 	/**
@@ -406,21 +511,25 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 发给模型的 messages 由“编辑器上下文 + 历史聊天消息”两部分组成。
 		// 这样模型既能看到用户刚选中的代码，也能看到当前对话历史。
 		const messages: LLMMessage[] = [];
+		//// TODO 这里是系统提示词，初始构造
+		const systemPromptParts = [PRODUCT_INFORMATION, TONE_AND_FORMATTING];
 
 		if (this.latestContextMessage) {
-			messages.push({
-				role: 'system',
-				content: [
-					'You are helping the user inside a VS Code sidebar.',
-					'Use the following editor context when it is relevant.',
-					`Context Type: ${this.latestContextMessage.title}`,
-					`File: ${this.latestContextMessage.fileName}`,
-					`Language: ${this.latestContextMessage.language}`,
-					'Context Content:',
-					this.latestContextMessage.content,
-				].join('\n'),
-			});
+			systemPromptParts.push(
+				'You are helping the user inside a VS Code sidebar.',
+				'Use the following editor context when it is relevant.',
+				`Context Type: ${this.latestContextMessage.title}`,
+				`File: ${this.latestContextMessage.fileName}`,
+				`Language: ${this.latestContextMessage.language}`,
+				'Context Content:',
+				this.latestContextMessage.content,
+			);
 		}
+
+		messages.push({
+			role: 'system',
+			content: systemPromptParts.join('\n'),
+		});
 
 		for (const message of this.chatMessages) {
 			if (!message.content.trim()) {
@@ -450,6 +559,94 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 统一通过 id 更新某一条消息，避免在多个流式分支里手写重复 map 逻辑。
 		this.chatMessages = this.chatMessages.map((message) =>
 			message.id === messageId ? updater(message) : message,
+		);
+	}
+
+	/**
+	 * 更新工具执行状态
+	 * @param nextExecution 新的工具执行状态
+	 * @returns
+	 */
+	private upsertToolExecution(nextExecution: ToolExecutionState) {
+		// upsert 用于处理同一条 tool_call 的多阶段更新：
+		// pending_approval -> running -> done/error。
+		// 新记录按发生顺序追加，并限制最多 20 条，避免时间线无限增长。
+		const existing = this.toolExecutions.find((item) => item.id === nextExecution.id);
+		if (!existing) {
+			this.toolExecutions = [...this.toolExecutions, nextExecution].slice(-20);
+			return;
+		}
+		this.updateToolExecution(nextExecution.id, (current) => ({
+			...current,
+			...nextExecution,
+			// 同一次 tool_call 后续只更新状态/结果，不改变它在对话时间线里的原始位置。
+			createdAt: current.createdAt,
+		}));
+	}
+	/**
+	 * 更新工具执行状态
+	 * @param executionId 工具执行 ID
+	 * @param updater 更新函数，接收当前工具执行状态，返回新的状态
+	 */
+	private updateToolExecution(
+		executionId: string,
+		updater: (execution: ToolExecutionState) => ToolExecutionState,
+	) {
+		// 所有工具执行状态更新都按 tool_call id 精确定位。
+		// 不能按 toolName 更新，因为同一个工具可能在一轮对话里被调用多次。
+		this.toolExecutions = this.toolExecutions.map((execution) =>
+			execution.id === executionId ? updater(execution) : execution,
+		);
+	}
+	/**
+	 * 构建工具执行结果视图
+	 * @param result 工具执行结果
+	 * @returns 工具执行结果视图
+	 */
+	private buildToolResultView(result: unknown): ToolResultView {
+		// 把 handler 的任意返回值收敛成前端可渲染的视图模型。
+		//// TODO 这里是以后做“差异化展示”的扩展点，比如：
+		// - terminal 输出走 terminal view
+		// - RAG 命中走引用列表
+		// - 文件修改走 diff view
+		if (typeof result === 'string') {
+			return {
+				type: 'text',
+				text: result,
+			};
+		}
+		return {
+			type: 'json',
+			json: this.stringifyForPreview(result),
+		};
+	}
+	/**
+	 * 序列化值为预览字符串
+	 * @param value 要序列化的值
+	 * @returns 预览字符串
+	 */
+	private stringifyForPreview(value: unknown): string {
+		// 工具参数和 JSON 结果都先在扩展侧序列化成字符串，
+		// 避免 webview 渲染时遇到循环引用或不可序列化对象直接崩。
+		try {
+			return JSON.stringify(value, null, 2);
+		} catch {
+			return String(value);
+		}
+	}
+	/**
+	 * 判断工具执行结果是否为错误
+	 * @param result 工具执行结果
+	 * @returns 是否为错误
+	 */
+	private isToolErrorResult(result: unknown): boolean {
+		// agent loop 约定工具失败会回填 { error, retryable } 这类结构。
+		// 面板用这个轻量判断把执行卡片标成 error。
+		return (
+			typeof result === 'object' &&
+			result !== null &&
+			'error' in result &&
+			Boolean((result as { error?: unknown }).error)
 		);
 	}
 

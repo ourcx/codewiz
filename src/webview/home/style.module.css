@@ -7,6 +7,11 @@
 
 :global(*) {
 	box-sizing: border-box;
+	scrollbar-width: none;
+}
+
+:global(*::-webkit-scrollbar) {
+	display: none;
 }
 
 :global(button),
@@ -24,6 +29,7 @@
 }
 
 .page {
+	--composer-safe-area: 280px;
 	height: 100vh;
 	padding: 0 16px;
 	color: var(--vscode-foreground);
@@ -33,7 +39,7 @@
 .pageShell {
 	height: 100%;
 	max-width: 880px;
-	margin: 0 auto;
+	margin: 0;
 }
 
 .fixedTop,
@@ -41,14 +47,13 @@
 	position: fixed;
 	left: 16px;
 	right: 16px;
-	margin: 0 auto;
+	margin: 0;
 	background: #111;
 }
 
 .fixedTop {
 	top: 0;
 	max-width: 880px;
-	padding: 16px 0 10px;
 }
 
 .fixedBottom {
@@ -59,11 +64,20 @@
 
 .mainViewport {
 	height: 100%;
-	padding: 72px 0 190px;
+	padding: 72px 0 var(--composer-safe-area);
 	display: flex;
 	align-items: flex-start;
 	justify-content: center;
 	overflow-y: auto;
+	scrollbar-width: none;
+}
+
+.mainViewport::-webkit-scrollbar {
+	display: none;
+}
+
+.mainViewportChat {
+	padding-top: 36px;
 }
 
 .settingsViewport {
@@ -266,6 +280,99 @@
 	line-height: 1.5;
 }
 
+.toolPanel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px;
+	border-radius: 12px;
+	background: #151515;
+}
+
+.toolPanelHeader {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.toolPanelTitle {
+	margin: 0;
+	font-size: 14px;
+	color: #fff;
+}
+
+.toolPanelHint {
+	margin: 0;
+	font-size: 11px;
+	color: rgba(255, 255, 255, 0.46);
+}
+
+.toolApprovalCard,
+.toolExecutionCard {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+	border-radius: 10px;
+	background: #1b1b1b;
+}
+
+.toolApprovalMeta,
+.toolExecutionMeta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.toolChip {
+	padding: 2px 6px;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.08);
+	font-size: 11px;
+	color: #fff;
+}
+
+.toolName {
+	font-size: 12px;
+	font-weight: 600;
+	color: #fff;
+}
+
+.toolApprovalSummary {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.78);
+}
+
+.toolArgsPreview,
+.toolLiveOutput,
+.toolResultText {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: #111;
+	font-size: 11px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+	color: rgba(255, 255, 255, 0.78);
+}
+
+.toolApprovalActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.toolExecutionList {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
 .messageList {
 	display: flex;
 	flex-direction: column;
@@ -346,6 +453,11 @@
 	max-width: 720px;
 	margin: 0 auto;
 	padding-bottom: 32px;
+	overflow-x: auto;
+}
+
+.settingsPage::-webkit-scrollbar {
+	display: none;
 }
 
 .settingsHeader {
@@ -800,6 +912,10 @@
 }
 
 @media (max-width: 640px) {
+	.page {
+		--composer-safe-area: 300px;
+	}
+
 	.page,
 	.fixedTop,
 	.fixedBottom {
@@ -818,8 +934,12 @@
 
 	.mainViewport {
 		padding-top: 104px;
-		padding-bottom: 178px;
+		padding-bottom: var(--composer-safe-area);
 		align-items: flex-start;
+	}
+
+	.mainViewportChat {
+		padding-top: 44px;
 	}
 
 	.composerToolbar {
@@ -840,6 +960,10 @@
 }
 
 @media (max-width: 480px) {
+	.page {
+		--composer-safe-area: 320px;
+	}
+
 	.fixedTop {
 		padding-top: 12px;
 		padding-bottom: 8px;
@@ -852,7 +976,11 @@
 
 	.mainViewport {
 		padding-top: 96px;
-		padding-bottom: 168px;
+		padding-bottom: var(--composer-safe-area);
+	}
+
+	.mainViewportChat {
+		padding-top: 40px;
 	}
 
 	.selectFieldCompact {
