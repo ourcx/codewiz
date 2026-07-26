@@ -43,12 +43,24 @@ export interface ChatState {
 export type ToolExecutionStatus = 'pending_approval' | 'running' | 'done' | 'error' | 'denied';
 
 // 独立的工具结果展示模型。
-// 先支持 text / json 两种展示，后续接 terminal/rag/mcp 时可以继续扩展新的视图类型。
+// 当前除了 text / json 之外，也支持 terminal 专用视图：
+// - liveOutput 承接运行中的实时输出
+// - terminal 结果视图承接最终退出信息、cwd 和是否截断
 export type ToolResultView =
 	| {
 			// 纯文本结果，适合 terminal stdout、简单工具返回值。
 			type: 'text';
 			text: string;
+	  }
+	| {
+			// 终端结果的结构化摘要。
+			// 不重复存 stdout，避免和 liveOutput 渲染两份相同内容。
+			type: 'terminal';
+			command: string;
+			cwd: string;
+			exitCode: number;
+			timedOut: boolean;
+			truncated: boolean;
 	  }
 	| {
 			// JSON 结果，适合 RAG 命中列表、MCP 结构化返回、内部对象。

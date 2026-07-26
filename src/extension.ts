@@ -8,7 +8,7 @@ import {
 } from './integrations/llm/settings.js';
 import { createLLMClient } from './integrations/llm/index.js';
 import { PRODUCT_INFORMATION } from './integrations/prompt/PRODUCT_INFORMATION.js';
-import { makeBuiltinEchoTool, runAgent, ToolRegistry } from './agent/index.js';
+import { makeBuiltinEchoTool, makeTerminalTool, runAgent, ToolRegistry } from './agent/index.js';
 import type { AgentTool } from './agent/index.js';
 import type { LLMMessage } from './chat/basics/message.js';
 import type {
@@ -74,8 +74,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		private readonly extensionContext: vscode.ExtensionContext,
 	) {
 		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
-		// 真实 terminal/rag/mcp 等工具层后续由外部 provider 按你的方案继续挂进来。
+		// 再注册 terminal 工具，让模型可以在用户批准后执行受限命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
+		this.toolRegistry.register(makeTerminalTool());
 	}
 
 	public resolveWebviewView(webviewView: vscode.WebviewView) {
@@ -606,9 +607,20 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private buildToolResultView(result: unknown): ToolResultView {
 		// 把 handler 的任意返回值收敛成前端可渲染的视图模型。
 		//// TODO 这里是以后做“差异化展示”的扩展点，比如：
-		// - terminal 输出走 terminal view
 		// - RAG 命中走引用列表
 		// - 文件修改走 diff view
+		if (this.isTerminalToolResult(result)) {
+			// terminal 的实时 stdout 已经通过 liveOutput 在侧边栏里流式展示；
+			// 这里的 resultView 只负责补终态元信息，避免把整段输出重复渲染两遍。
+			return {
+				type: 'terminal',
+				command: result.command,
+				cwd: result.cwd,
+				exitCode: result.exitCode,
+				timedOut: result.timedOut,
+				truncated: result.truncated,
+			};
+		}
 		if (typeof result === 'string') {
 			return {
 				type: 'text',
@@ -647,6 +659,31 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			result !== null &&
 			'error' in result &&
 			Boolean((result as { error?: unknown }).error)
+		);
+	}
+
+	private isTerminalToolResult(result: unknown): result is {
+		command: string;
+		cwd: string;
+		exitCode: number;
+		timedOut: boolean;
+		truncated: boolean;
+	} {
+		// terminal 工具成功执行后的返回结构是固定的；
+		// 用类型守卫把它识别出来后，就可以在 buildToolResultView 里走专门视图。
+		return (
+			typeof result === 'object' &&
+			result !== null &&
+			'command' in result &&
+			'cwd' in result &&
+			'exitCode' in result &&
+			'timedOut' in result &&
+			'truncated' in result &&
+			typeof (result as { command?: unknown }).command === 'string' &&
+			typeof (result as { cwd?: unknown }).cwd === 'string' &&
+			typeof (result as { exitCode?: unknown }).exitCode === 'number' &&
+			typeof (result as { timedOut?: unknown }).timedOut === 'boolean' &&
+			typeof (result as { truncated?: unknown }).truncated === 'boolean'
 		);
 	}
 

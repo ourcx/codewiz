@@ -1,0 +1,94 @@
+import * as path from 'node:path';
+import { defineAgentTool } from '../tool.js';
+import { checkCommand } from './commandGuard.js';
+import { run } from './terminalExecutor.js';
+import * as vscode from 'vscode';
+
+export type TerminalToolArgs = Record<string, unknown> & {
+	command: string;
+	cwd?: string;
+};
+
+// 终端工具负责把“模型建议的命令”落到本地安全执行链路：
+// 1. 工作区内 cwd 归一化；
+// 2. allowlist / denylist 拦截；
+// 3. 需要时弹用户审批；
+// 4. 真实执行并把输出通过 ctx.stream 推回现有侧边栏页面。
+export function makeTerminalTool() {
+	return defineAgentTool<TerminalToolArgs>({
+		name: 'terminal_execute',
+		description:
+			'Execute a terminal command inside the current workspace. Use for build, install, test, and repository inspection tasks.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				command: {
+					type: 'string',
+					description: 'Shell command to run, for example `pnpm lint` or `git status`.',
+				},
+				cwd: {
+					type: 'string',
+					description:
+						'Optional working directory relative to the current workspace root. Defaults to the workspace root.',
+				},
+			},
+			required: ['command'],
+		},
+		category: 'terminal',
+		sideEffect: 'destructive',
+		approval: 'always',
+		handler: async ({ command, cwd }, ctx) => {
+			const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+			const resolvedCwd = cwd?.trim() ? cwd.trim() : '.';
+			const executionCwd = path.isAbsolute(resolvedCwd)
+				? path.resolve(resolvedCwd)
+				: path.resolve(root, resolvedCwd);
+
+			// 先走本地命令守卫：模型无法绕过 allowlist / denylist。
+			const verdict = checkCommand(command, resolvedCwd, root);
+			if (verdict.blocked) {
+				return {
+					ok: false,
+					blocked: true,
+					reason: verdict.reason,
+				};
+			}
+
+			// 守卫判定“需要人工审批”的命令，再额外弹一层 VS Code modal。
+			// 这和 agent loop 的统一审批不冲突：前者是产品级安全兜底，后者是通用工具审批入口。
+			if (verdict.needApproval) {
+				const ok = await vscode.window.showWarningMessage(
+					`AI 请求执行终端命令：${command}`,
+					{ modal: true },
+					'允许',
+					'拒绝',
+				);
+				if (ok !== '允许') {
+					return {
+						ok: false,
+						blocked: true,
+						reason: 'user_rejected',
+					};
+				}
+			}
+
+			const result = await run(command, {
+				cwd: executionCwd,
+				timeoutMs: 120_000,
+				maxBytes: 2 * 1024 * 1024,
+				signal: ctx.signal,
+				onChunk: (chunk) => {
+					// 不再额外开独立 TerminalPanel，统一复用侧边栏 ToolPanel 的 liveOutput。
+					ctx.stream?.(chunk);
+				},
+			});
+
+			return {
+				ok: true,
+				command,
+				cwd: executionCwd,
+				...result,
+			};
+		},
+	});
+}

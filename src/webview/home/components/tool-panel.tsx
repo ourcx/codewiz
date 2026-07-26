@@ -1,4 +1,5 @@
 import { Button } from '../../components/Button';
+import ReadonlyTerminal from '../../components/ReadonlyTerminal';
 import type { WebviewState } from '../../types';
 import styles from '../style.module.css';
 
@@ -12,6 +13,26 @@ type ToolPanelProps = {
 	onDeny: (requestId: string) => void;
 };
 
+function renderToolResult(execution: ToolPanelProps['execution']) {
+	if (execution.category === 'terminal') {
+		return <ReadonlyTerminal execution={execution} />;
+	}
+
+	return (
+		<>
+			{execution.liveOutput ? (
+				<pre className={styles.toolLiveOutput}>{execution.liveOutput}</pre>
+			) : null}
+			{execution.resultView?.type === 'text' ? (
+				<pre className={styles.toolResultText}>{execution.resultView.text}</pre>
+			) : null}
+			{execution.resultView?.type === 'json' ? (
+				<pre className={styles.toolResultText}>{execution.resultView.json}</pre>
+			) : null}
+		</>
+	);
+}
+
 // 单个工具调用作为对话流里的消息项渲染。
 // 点击允许后只会移除 approval 按钮状态，execution 卡片本身继续留在时间线里。
 export function ToolPanel({ execution, approval, onApprove, onDeny }: ToolPanelProps) {
@@ -23,7 +44,9 @@ export function ToolPanel({ execution, approval, onApprove, onDeny }: ToolPanelP
 				<span className={styles.toolChip}>{execution.status}</span>
 			</div>
 			{approval ? <p className={styles.toolApprovalSummary}>{approval.summary}</p> : null}
-			<pre className={styles.toolArgsPreview}>{execution.argsPreview}</pre>
+			{execution.category !== 'terminal' ? (
+				<pre className={styles.toolArgsPreview}>{execution.argsPreview}</pre>
+			) : null}
 			{approval ? (
 				<div className={styles.toolApprovalActions}>
 					<Button
@@ -46,18 +69,7 @@ export function ToolPanel({ execution, approval, onApprove, onDeny }: ToolPanelP
 					</Button>
 				</div>
 			) : null}
-			{/* liveOutput 面向流式工具，比如 terminal 输出；执行中会持续追加。 */}
-			{execution.liveOutput ? (
-				<pre className={styles.toolLiveOutput}>{execution.liveOutput}</pre>
-			) : null}
-			{/* text 是最简单的结果视图，适合 echo/stdout/纯文本工具。 */}
-			{execution.resultView?.type === 'text' ? (
-				<pre className={styles.toolResultText}>{execution.resultView.text}</pre>
-			) : null}
-			{/* json 用字符串渲染，避免 webview 侧再处理复杂对象序列化。 */}
-			{execution.resultView?.type === 'json' ? (
-				<pre className={styles.toolResultText}>{execution.resultView.json}</pre>
-			) : null}
+			{renderToolResult(execution)}
 		</article>
 	);
 }

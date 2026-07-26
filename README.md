@@ -1,11 +1,23 @@
 # codeWiz
 
-> 这个仓库的首要目标是开发一个 vscode 的 ai coding 插件
+> 面向研发场景的 AI Coding 工具，以 VS Code 插件侧边栏的形式提供服务。
 
-## 背景
+## 产品能力
 
-codewiz 是 xhs 内部的一个 vscode 插件，支持 mcp、skill、subagent、连接 redoc的功能
-因此本项目以xhs 的 codewiz 为目标，融合开源的 cline，力图在外部还原一个类似体验的开发工具ƒ
+在 VS Code 中打开 CodeWiz 侧边栏，将选中代码或当前文件发送给 CodeWiz 作为上下文，通过对话完成以下工作：
+
+- **代码理解**：解释代码逻辑、梳理调用链路、分析模块结构
+- **代码评审**：基于上下文进行本地代码审查，发现潜在问题
+- **变更总结**：对代码变更生成结构化的总结说明
+- **任务拆解**：将复杂需求拆解为可执行的开发任务
+
+侧边栏提供 Agent / Subagent 模式选择、模型选择入口，以及高频快捷操作（如创建 MR、本地 CR 代码、创建泳道）。
+
+## 技术栈
+
+- 基于 VS Code Extension API 开发
+- 前端使用 React + TypeScript，以 WebView 形式呈现
+- 后端逻辑通过 Extension Host 承载
 
 ## 开发规范
 
