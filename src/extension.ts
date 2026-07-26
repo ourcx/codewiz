@@ -25,6 +25,7 @@ import type {
 	WebviewToExtensionMessage,
 } from './shared/webview';
 import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.js';
+import { FluxHookReporter } from './integrations/flux/hooks.js';
 
 /** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
@@ -74,11 +75,22 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	// 审批是异步 UI 行为：agent loop 需要暂停等待用户点击。
 	// 这里用 requestId -> resolver 保存 Promise 的继续执行入口。
 	private readonly toolApprovalResolvers = new Map<string, (approved: boolean) => void>();
+	private readonly fluxOutput: vscode.OutputChannel;
+	private readonly fluxHooks: FluxHookReporter;
 
 	public constructor(
 		private readonly extensionUri: vscode.Uri,
 		private readonly extensionContext: vscode.ExtensionContext,
 	) {
+		this.fluxOutput = vscode.window.createOutputChannel('CodeWiz Flux');
+		this.extensionContext.subscriptions.push(this.fluxOutput);
+		this.fluxHooks = new FluxHookReporter(
+			() => this.getWorkspaceCwd(),
+			undefined,
+			(message) => {
+				this.fluxOutput.appendLine(`[${new Date().toISOString()}] ${message}`);
+			},
+		);
 		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
 		// 再注册 terminal 工具，让模型可以在用户批准后执行受限命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
@@ -127,6 +139,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 不直接把“单条上下文消息”裸发给前端，而是触发一次整状态刷新，
 		// 这样前端永远只依赖一份完整 state，避免“上下文更新了但配置还是旧的”这种局部不一致。
 		void this.postState();
+	}
+
+	public dispose() {
+		this.fluxHooks.endSession();
 	}
 
 	private async handleWebviewMessage(message: WebviewToExtensionMessage) {
@@ -335,6 +351,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 
+		this.fluxHooks.startSession();
+		this.fluxHooks.prompt(prompt);
+
 		const userMessageId = crypto.randomUUID();
 		const assistantMessageId = crypto.randomUUID();
 
@@ -386,6 +405,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					await this.postState();
 				},
 				onToolCall: async (tool, args, toolCallId, requiresApproval) => {
+					this.fluxHooks.toolStart(tool.name, args);
 					// 模型一旦发出 tool_call，就先落一条执行记录。
 					// 这样即使后面还在等审批，用户也能看到“AI 想调用什么工具、参数是什么”。
 					this.upsertToolExecution({
@@ -409,6 +429,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					await this.postState();
 				},
 				onToolResult: async (_tool, result, toolCallId) => {
+					this.fluxHooks.toolResult(_tool.name, result);
 					// handler 返回最终结果后，把原始结果转换成 UI 可展示的 ToolResultView。
 					// 当前只有 text/json 两种，后续可以在 buildToolResultView 里扩展 terminal/diff/table。
 					this.updateToolExecution(toolCallId, (current) => ({
@@ -451,6 +472,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			if (this.activeChatAbortController === abortController) {
 				this.activeChatAbortController = undefined;
 			}
+			this.fluxHooks.stop(
+				this.chatMessages.find((item) => item.id === assistantMessageId)?.content,
+			);
 			this.isStreaming = false;
 			this.updateChatMessage(assistantMessageId, (current) => {
 				if (current.status !== 'streaming') {
@@ -715,6 +739,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		);
 	}
 
+	private getWorkspaceCwd(): string | undefined {
+		return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	}
+
 	private getHtml(webview: vscode.Webview) {
 		// React bundle 和样式都来自扩展打包产物 dist/webview。
 		const scriptUri = webview.asWebviewUri(
@@ -759,6 +787,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	}
 }
 
+let activeProvider: CodeWizSidebarProvider | undefined;
+
 export function activate(context: vscode.ExtensionContext) {
 	// 扩展激活时只创建一个 provider 实例，作为整个侧边栏的状态中枢。
 	//
@@ -768,6 +798,7 @@ export function activate(context: vscode.ExtensionContext) {
 	// 1. 注册侧边栏 provider，让 VS Code 知道如何创建 codeWiz 的 webview
 	// 2. 注册命令，让编辑器里的右键菜单/命令面板可以把上下文送进侧边栏
 	const provider = new CodeWizSidebarProvider(context.extensionUri, context);
+	activeProvider = provider;
 
 	// 所有入口命令都先把 codeWiz 侧边栏打开，再决定是否往里面发送数据。
 	// 这样用户从右键菜单触发命令时，能够立即看到结果落在侧边栏里。
@@ -849,4 +880,7 @@ export function activate(context: vscode.ExtensionContext) {
 	);
 }
 
-export function deactivate() {}
+export function deactivate() {
+	activeProvider?.dispose();
+	activeProvider = undefined;
+}
