@@ -26,6 +26,8 @@ import type {
 } from './shared/webview';
 import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.js';
 import { FluxHookReporter } from './integrations/flux/hooks.js';
+import { initTelemetry, log, telemetry, textMeta } from './integrations/telemetry/index.js';
+import { LLMError } from './chat/index.js';
 
 /** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
@@ -147,6 +149,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 	private async handleWebviewMessage(message: WebviewToExtensionMessage) {
 		try {
+			if (message.type !== 'telemetry/event') {
+				telemetry.track('ui.action', { type: message.type });
+			}
 			// Webview 的所有用户动作都收口到这里：
 			// 1. ready/request 用于拉取最新状态；
 			// 2. navigation/change 切页；
@@ -177,6 +182,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					return;
 				case 'tool/approval-response':
 					await this.handleToolApprovalResponse(message.requestId, message.approved);
+					return;
+				case 'telemetry/event':
+					telemetry.track(`webview.${message.name}`, message.props);
 					return;
 				default:
 					return;
@@ -295,6 +303,13 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		void vscode.window.showInformationMessage(
 			`已切换到 ${buildLLMConfigurationViewModel(normalized).provider.label} / ${normalized.model}`,
 		);
+		// 日志埋点
+		telemetry.track('settings.save', {
+			providerId: normalized.providerId,
+			model: normalized.model,
+			useCustomBaseUrl: normalized.useCustomBaseUrl,
+			telemetryLevel: normalized.codewizSettings.telemetryLevel,
+		});
 	}
 
 	private async postWebviewMessage(message: ExtensionToWebviewMessage) {
@@ -329,6 +344,12 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 
+		//埋点上下文
+		const chatId = crypto.randomUUID();
+		const chatStartedAt = Date.now();
+		let firstTokenAt = 0;
+		const toolStartedAt = new Map<string, number>();
+
 		if (this.isStreaming) {
 			await this.postWebviewMessage({
 				type: 'webview/error',
@@ -350,6 +371,17 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			});
 			return;
 		}
+		telemetry.track(
+			'chat.send',
+			{
+				model: settings.model,
+				providerId: settings.providerId,
+				...textMeta(prompt), // 只落 chars + sha8，不落正文
+				historyCount: this.chatMessages.length,
+				hasContext: Boolean(this.latestContextMessage),
+			},
+			{ chatId },
+		);
 
 		this.fluxHooks.startSession();
 		this.fluxHooks.prompt(prompt);
@@ -383,19 +415,37 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		this.activeChatAbortController = abortController;
 		const client = createLLMClient(settings, {
 			enableFallback: settings.enableFallback,
+			retry: {
+				onRetry: (err, attempt, delayMs) => {
+					telemetry.track(
+						'llm.retry',
+						{ code: err instanceof LLMError ? err.code : 'UNKNOWN', attempt, delayMs },
+						{ chatId },
+					);
+				},
+			},
 		});
 
 		try {
 			// 这里不再直接调用 streamChat，而是走 AgentToolLayer：
 			// runAgent 会把 tools 暴露给 LLM，并在收到 tool_call 后执行 handler 再回填结果。
-			await runAgent(client, this.toolRegistry, {
+			const result = await runAgent(client, this.toolRegistry, {
 				model: settings.model,
 				messages: this.buildChatRequestMessages(),
 				signal: abortController.signal,
 				metadata: {
 					source: 'codeWiz.sidebar',
+					chatId,
 				},
 				onTextDelta: async (delta) => {
+					if (!firstTokenAt) {
+						firstTokenAt = Date.now();
+						telemetry.track(
+							'llm.first_token',
+							{ latencyMs: firstTokenAt - chatStartedAt },
+							{ chatId },
+						);
+					}
 					// 每拿到一个增量 token，就把 assistant 消息内容向后追加，再把完整 state 推回 webview。
 					this.updateChatMessage(assistantMessageId, (current) => ({
 						...current,
@@ -406,6 +456,16 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				},
 				onToolCall: async (tool, args, toolCallId, requiresApproval) => {
 					this.fluxHooks.toolStart(tool.name, args);
+					telemetry.track(
+						'tool.call',
+						{
+							tool: tool.name,
+							category: tool.category,
+							requiresApproval,
+							argsChars: this.stringifyForPreview(args).length,
+						},
+						{ chatId, toolCallId },
+					);
 					// 模型一旦发出 tool_call，就先落一条执行记录。
 					// 这样即使后面还在等审批，用户也能看到“AI 想调用什么工具、参数是什么”。
 					this.upsertToolExecution({
@@ -430,6 +490,17 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				},
 				onToolResult: async (_tool, result, toolCallId) => {
 					this.fluxHooks.toolResult(_tool.name, result);
+					const startedAt = toolStartedAt.get(toolCallId);
+					telemetry.track(
+						'tool.result',
+						{
+							tool: _tool.name,
+							ok: !this.isToolErrorResult(result),
+							durationMs: startedAt ? Date.now() - startedAt : undefined,
+							resultChars: this.stringifyForPreview(result).length,
+						},
+						{ chatId, toolCallId },
+					);
 					// handler 返回最终结果后，把原始结果转换成 UI 可展示的 ToolResultView。
 					// 当前只有 text/json 两种，后续可以在 buildToolResultView 里扩展 terminal/diff/table。
 					this.updateToolExecution(toolCallId, (current) => ({
@@ -448,7 +519,26 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					return this.requestToolApproval(tool, args, toolCallId);
 				},
 			});
+			telemetry.track(
+				'chat.done',
+				{
+					steps: result.steps,
+					durationMs: Date.now() - chatStartedAt,
+					answerChars: result.lastAssistantText.length,
+				},
+				{ chatId },
+			);
 		} catch (error) {
+			telemetry.track(
+				'chat.error',
+				{
+					code: error instanceof LLMError ? error.code : 'UNKNOWN',
+					aborted: abortController.signal.aborted,
+					durationMs: Date.now() - chatStartedAt,
+				},
+				{ chatId },
+			);
+			log().error('chat failed', error);
 			if (abortController.signal.aborted) {
 				this.updateChatMessage(assistantMessageId, (current) => ({
 					...current,
@@ -494,6 +584,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	 * 停止当前正在生成的回复
 	 */
 	private async stopMessage() {
+		telemetry.track('chat.stop', { pendingApprovals: this.toolApprovalResolvers.size });
 		// 停止按钮只做一件事：中止当前 AbortController。
 		// 真正的状态收尾统一放在 sendMessage 的 finally 里，避免分散处理。
 		this.activeChatAbortController?.abort();
@@ -514,6 +605,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		const resolver = this.toolApprovalResolvers.get(requestId);
 		this.toolApprovalResolvers.delete(requestId);
 		resolver?.(approved);
+		telemetry.track('tool.approval', { approved }, { toolCallId: requestId });
 
 		this.updateToolExecution(requestId, (current) => ({
 			...current,
@@ -799,6 +891,20 @@ export function activate(context: vscode.ExtensionContext) {
 	// 2. 注册命令，让编辑器里的右键菜单/命令面板可以把上下文送进侧边栏
 	const provider = new CodeWizSidebarProvider(context.extensionUri, context);
 	activeProvider = provider;
+
+	// level 直接从 globalState 读，保证设置保存后立即生效，无需重启。
+	const telemetryDir = initTelemetry(context, () => {
+		const stored = context.globalState.get(CODEWIZ_SETTINGS_STORAGE_KEY, DEFAULT_CODEWIZ_SETTINGS);
+		return stored.telemetryLevel ?? 'metrics';
+	});
+
+	// 一键打开日志目录，排障入口。
+	const openLogFolderCommand = vscode.commands.registerCommand(
+		'codeWiz.openLogFolder',
+		async () => {
+			await vscode.env.openExternal(vscode.Uri.file(telemetryDir));
+		},
+	);
 
 	// 所有入口命令都先把 codeWiz 侧边栏打开，再决定是否往里面发送数据。
 	// 这样用户从右键菜单触发命令时，能够立即看到结果落在侧边栏里。

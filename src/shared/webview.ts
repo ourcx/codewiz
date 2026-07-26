@@ -156,4 +156,9 @@ export type WebviewToExtensionMessage =
 			type: 'tool/approval-response';
 			requestId: string;
 			approved: boolean;
+	  }
+	| {
+			type: 'telemetry/event';
+			name: string;
+			props: Record<string, unknown>;
 	  };

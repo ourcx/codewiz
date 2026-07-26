@@ -4,6 +4,7 @@ import {
 	type ProviderConfig,
 	type WireApiType,
 } from '../../chat/config/providerConfig.js';
+import { type TelemetryLevel } from '../telemetry/types.js';
 
 export type ProviderPresetId = 'anthropic' | 'openai' | 'google' | 'doubao' | 'ollama';
 
@@ -68,6 +69,8 @@ export interface LLMSettings {
 export interface CodeWizSettings {
 	// 是否启用 codewiz 功能
 	enable: boolean;
+	// 埋点级别
+	telemetryLevel?: TelemetryLevel;
 }
 
 /**
