@@ -1,33 +1,37 @@
-import * as path from 'path';
+import * as path from 'node:path';
+import {
+	DEFAULT_TERMINAL_SETTINGS,
+	type TerminalSettings,
+} from '../../integrations/llm/settings.js';
+
+const ALLOW = [
+	[/^pnpm(\s|$)/, 'pnpm'],
+	[/^npm(\s|$)/, 'npm'],
+	[/^yarn(\s|$)/, 'yarn'],
+	[/^git(\s|$)/, 'git'],
+	[/^node(\s|$)/, 'node'],
+	[/^npx(\s|$)/, 'npx'],
+	[/^tsc(\s|$)/, 'tsc'],
+	[/^ls(\s|$)/, 'ls'],
+	[/^pwd(\s|$)/, 'pwd'],
+	[/^cat(\s|$)/, 'cat'],
+] as const;
+
+const DENY_RULES: Array<[RegExp, string]> = [
+	[/\brm\s+-rf\s+\//, 'rm-root'],
+	[/:\(\)\s*\{/, 'fork-bomb'],
+	[/\bcurl\b.*\|\s*sh/, 'curl-pipe-shell'],
+	[/\bwget\b.*\|\s*sh/, 'wget-pipe-shell'],
+	[/\bsudo\b/, 'sudo'],
+	[/>\s*\/dev\//, 'dev-redirection'],
+	[/\bgit\s+push\s+--force\b/, 'git-force-push'],
+];
 
 // 终端工具是高风险能力：模型只负责“提出命令”，是否允许执行必须由本地规则决定。
 // 这里采用偏保守策略：
 // - 只允许常见研发命令作为入口；
 // - 命中明显危险模式时直接拒绝；
 // - 对有写入、发布或全局安装倾向的命令要求额外人工确认。
-const ALLOW = [
-	/^pnpm(\s|$)/,
-	/^npm(\s|$)/,
-	/^yarn(\s|$)/,
-	/^git(\s|$)/,
-	/^node(\s|$)/,
-	/^npx(\s|$)/,
-	/^tsc(\s|$)/,
-	/^ls(\s|$)/,
-	/^pwd(\s|$)/,
-	/^cat(\s|$)/,
-];
-
-const DENY = [
-	/\brm\s+-rf\s+\//,
-	/:\(\)\s*\{/,
-	/\bcurl\b.*\|\s*sh/,
-	/\bwget\b.*\|\s*sh/,
-	/\bsudo\b/,
-	/>\s*\/dev\//,
-	/\bgit\s+push\s+--force\b/,
-];
-
 const NEED_APPROVAL = [/\brm\b/, /\bgit\s+push\b/, /\bnpm\s+publish\b/, /--global\b/, /\s-g(\s|$)/];
 
 export interface Verdict {
@@ -36,7 +40,12 @@ export interface Verdict {
 	reason?: string;
 }
 
-export function checkCommand(command: string, cwd: string, workspaceRoot: string): Verdict {
+export function checkCommand(
+	command: string,
+	cwd: string,
+	workspaceRoot: string,
+	settings?: TerminalSettings,
+): Verdict {
 	const cmd = command.trim();
 	const resolvedRoot = path.resolve(workspaceRoot);
 	const baseCwd = path.resolve(workspaceRoot, cwd);
@@ -54,12 +63,17 @@ export function checkCommand(command: string, cwd: string, workspaceRoot: string
 	}
 
 	// 2. 黑名单 / 危险模式：命中后不再走审批，直接拒绝。
-	if (DENY.some((re) => re.test(normalized.command))) {
+	const enabledDeny = settings?.deny ?? DEFAULT_TERMINAL_SETTINGS.deny;
+	if (DENY_RULES.some(([re, key]) => enabledDeny.includes(key) && re.test(normalized.command))) {
 		return { blocked: true, needApproval: false, reason: 'hit denylist' };
+	}
+	if (matchesCustomDenyCommand(normalized.command, settings?.customDenyCommand)) {
+		return { blocked: true, needApproval: false, reason: 'hit custom denylist' };
 	}
 
 	// 3. 白名单：非白名单命令默认拦截，后续如果要扩能力再显式加入。
-	if (!ALLOW.some((re) => re.test(normalized.command))) {
+	const enabledAllow = settings?.allow ?? DEFAULT_TERMINAL_SETTINGS.allow;
+	if (!ALLOW.some(([re, key]) => enabledAllow.includes(key) && re.test(normalized.command))) {
 		return { blocked: true, needApproval: false, reason: 'not in allowlist' };
 	}
 
@@ -71,6 +85,30 @@ export function checkCommand(command: string, cwd: string, workspaceRoot: string
 	return { blocked: false, needApproval: false };
 }
 
+/**
+ * 检查命令是否命中自定义拦截列表
+ * @param command 命令字符串
+ * @param customDenyCommand 自定义拦截列表，多个命令用逗号或换行分隔
+ * @returns 命令是否命中自定义拦截列表
+ */
+function matchesCustomDenyCommand(command: string, customDenyCommand?: string): boolean {
+	const patterns = customDenyCommand
+		?.split(/[\n,]/)
+		.map((item) => item.trim())
+		.filter(Boolean);
+
+	return (
+		patterns?.some((pattern) => command === pattern || command.startsWith(`${pattern} `)) ?? false
+	);
+}
+
+/**
+ * 规范命令上下文，处理 cd 命令
+ * @param command 命令字符串
+ * @param baseCwd 基础工作目录
+ * @param workspaceRoot 工作区根目录
+ * @returns 规范后的命令上下文
+ */
 function normalizeCommandContext(
 	command: string,
 	baseCwd: string,

@@ -3,6 +3,7 @@ import { defineAgentTool } from '../tool.js';
 import { checkCommand } from './commandGuard.js';
 import { run } from './terminalExecutor.js';
 import * as vscode from 'vscode';
+import type { TerminalSettings } from '../../integrations/llm/settings.js';
 
 export type TerminalToolArgs = Record<string, unknown> & {
 	command: string;
@@ -14,7 +15,7 @@ export type TerminalToolArgs = Record<string, unknown> & {
 // 2. allowlist / denylist 拦截；
 // 3. 需要时弹用户审批；
 // 4. 真实执行并把输出通过 ctx.stream 推回现有侧边栏页面。
-export function makeTerminalTool() {
+export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSettings>) {
 	return defineAgentTool<TerminalToolArgs>({
 		name: 'terminal_execute',
 		description:
@@ -45,7 +46,8 @@ export function makeTerminalTool() {
 				: path.resolve(root, resolvedCwd);
 
 			// 先走本地命令守卫：模型无法绕过 allowlist / denylist。
-			const verdict = checkCommand(command, resolvedCwd, root);
+			const terminalSettings = getTerminalSettings ? await getTerminalSettings() : undefined;
+			const verdict = checkCommand(command, resolvedCwd, root, terminalSettings);
 			if (verdict.blocked) {
 				return {
 					ok: false,
@@ -74,8 +76,11 @@ export function makeTerminalTool() {
 
 			const result = await run(command, {
 				cwd: executionCwd,
-				timeoutMs: 120_000,
+				timeoutMs: terminalSettings?.shellIntegrationTimeoutSeconds
+					? terminalSettings.shellIntegrationTimeoutSeconds * 1000
+					: 4_000,
 				maxBytes: 2 * 1024 * 1024,
+				maxLines: terminalSettings?.outputLimitLines ?? 500,
 				signal: ctx.signal,
 				onChunk: (chunk) => {
 					// 不再额外开独立 TerminalPanel，统一复用侧边栏 ToolPanel 的 liveOutput。

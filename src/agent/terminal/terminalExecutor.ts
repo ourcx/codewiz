@@ -7,6 +7,7 @@ export interface RunOpts {
 	cwd: string;
 	timeoutMs: number;
 	maxBytes: number;
+	maxLines: number;
 	signal?: AbortSignal;
 	onChunk: (data: string) => void;
 }
@@ -20,6 +21,41 @@ export interface RunResult {
 
 const ANSI = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
 const stripAnsi = (s: string) => s.replace(ANSI, '');
+
+/**
+ * 限制字符串的行数
+ * @param chunk 要限制的字符串
+ * @param currentLines 当前已打印的行数
+ * @param maxLines 当前最大行数
+ * @returns 限制后的字符串，以及是否超过 maxLines 行
+ */
+function limitChunkLines(
+	chunk: string,
+	currentLines: number,
+	maxLines: number,
+): { chunk: string; lines: number; truncated: boolean } {
+	const remainingLines = maxLines - currentLines;
+	if (remainingLines <= 0) {
+		return { chunk: '', lines: currentLines, truncated: true };
+	}
+
+	let newlineCount = 0;
+	let index = 0;
+	while (newlineCount < remainingLines) {
+		const next = chunk.indexOf('\n', index);
+		if (next < 0) {
+			return { chunk, lines: currentLines + newlineCount, truncated: false };
+		}
+		index = next + 1;
+		newlineCount += 1;
+	}
+
+	return {
+		chunk: chunk.slice(0, index),
+		lines: currentLines + newlineCount,
+		truncated: index < chunk.length,
+	};
+}
 
 type PtyModule = typeof nodePty;
 
@@ -93,6 +129,7 @@ async function runWithPty(
 		let timedOut = false;
 		let settled = false;
 		let truncated = false;
+		let resultLines = 0;
 
 		const finish = (result: RunResult) => {
 			if (settled) {
@@ -139,8 +176,36 @@ async function runWithPty(
 			killProcess();
 		}, opts.timeoutMs);
 
+		let outputLines = 0;
+		let outputLimitReached = false;
+		const emitChunk = (chunk: string) => {
+			if (outputLimitReached) return;
+			const remainingLines = opts.maxLines - outputLines;
+			if (remainingLines <= 0) {
+				outputLimitReached = true;
+				return;
+			}
+			const newlineCount = (chunk.match(/\n/g) ?? []).length;
+			if (newlineCount <= remainingLines) {
+				opts.onChunk(chunk);
+				outputLines += newlineCount;
+				return;
+			}
+			let emitted = 0;
+			let index = 0;
+			while (emitted < remainingLines) {
+				const next = chunk.indexOf('\n', index);
+				if (next < 0) break;
+				index = next + 1;
+				emitted += 1;
+			}
+			opts.onChunk(chunk.slice(0, index));
+			outputLines += emitted;
+			outputLimitReached = true;
+		};
+
 		proc.onData((chunk) => {
-			opts.onChunk(chunk);
+			emitChunk(chunk);
 
 			// 面板侧看全量输出；回给 LLM 的聚合结果则必须限长，避免超长 stdout 打爆上下文。
 			if (bytes >= opts.maxBytes) {
@@ -148,16 +213,21 @@ async function runWithPty(
 				return;
 			}
 
+			const limited = limitChunkLines(chunk, resultLines, opts.maxLines);
+			resultLines = limited.lines;
+			if (limited.truncated) {
+				truncated = true;
+			}
 			const remaining = opts.maxBytes - bytes;
-			if (chunk.length > remaining) {
-				buf += chunk.slice(0, remaining);
+			if (limited.chunk.length > remaining) {
+				buf += limited.chunk.slice(0, remaining);
 				bytes = opts.maxBytes;
 				truncated = true;
 				return;
 			}
 
-			buf += chunk;
-			bytes += chunk.length;
+			buf += limited.chunk;
+			bytes += limited.chunk.length;
 		});
 
 		proc.onExit(({ exitCode }) => {
@@ -196,22 +266,54 @@ async function runWithChildProcess(
 		let timedOut = false;
 		let settled = false;
 		let truncated = false;
+		let outputLines = 0;
+		let outputLimitReached = false;
+		let resultLines = 0;
 
 		const appendChunk = (chunk: string) => {
-			opts.onChunk(chunk);
+			// 实时输出与返回给模型的内容使用同一行数上限。
+			if (!outputLimitReached) {
+				const remainingLines = opts.maxLines - outputLines;
+				if (remainingLines <= 0) {
+					outputLimitReached = true;
+				} else {
+					const newlineCount = (chunk.match(/\n/g) ?? []).length;
+					if (newlineCount <= remainingLines) {
+						opts.onChunk(chunk);
+						outputLines += newlineCount;
+					} else {
+						let emitted = 0;
+						let index = 0;
+						while (emitted < remainingLines) {
+							const next = chunk.indexOf('\n', index);
+							if (next < 0) break;
+							index = next + 1;
+							emitted += 1;
+						}
+						opts.onChunk(chunk.slice(0, index));
+						outputLines += emitted;
+						outputLimitReached = true;
+					}
+				}
+			}
 			if (bytes >= opts.maxBytes) {
 				truncated = true;
 				return;
 			}
+			const limited = limitChunkLines(chunk, resultLines, opts.maxLines);
+			resultLines = limited.lines;
+			if (limited.truncated) {
+				truncated = true;
+			}
 			const remaining = opts.maxBytes - bytes;
-			if (chunk.length > remaining) {
-				buf += chunk.slice(0, remaining);
+			if (limited.chunk.length > remaining) {
+				buf += limited.chunk.slice(0, remaining);
 				bytes = opts.maxBytes;
 				truncated = true;
 				return;
 			}
-			buf += chunk;
-			bytes += chunk.length;
+			buf += limited.chunk;
+			bytes += limited.chunk.length;
 		};
 
 		const finish = (result: RunResult) => {

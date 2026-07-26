@@ -3,6 +3,8 @@ import * as crypto from 'node:crypto';
 
 import {
 	buildLLMConfigurationViewModel,
+	DEFAULT_CODEWIZ_SETTINGS,
+	DEFAULT_TERMINAL_SETTINGS,
 	normalizeLLMSettings,
 	type LLMSettings,
 } from './integrations/llm/settings.js';
@@ -24,10 +26,14 @@ import type {
 } from './shared/webview';
 import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.js';
 
-// 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。
+/** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
-// API Key 单独放到 VS Code secrets，避免和普通配置一起明文持久化。
+/** 终端配置序列化到 globalState，便于扩展重启后恢复。 */
+const TERMINAL_SETTINGS_STORAGE_KEY = 'codeWiz.terminalSettings';
+/** API Key 单独放到 VS Code secrets，避免和普通配置一起明文持久化。 */
 const LLM_API_KEY_SECRET_KEY = 'codeWiz.llmApiKey';
+/** codewiz 的基本设置 */
+const CODEWIZ_SETTINGS_STORAGE_KEY = 'codeWiz.settings';
 
 type StoredLLMSettings = Omit<LLMSettings, 'apiKey'>;
 
@@ -76,7 +82,13 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
 		// 再注册 terminal 工具，让模型可以在用户批准后执行受限命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
-		this.toolRegistry.register(makeTerminalTool());
+		this.toolRegistry.register(
+			makeTerminalTool(() => this.getSettings().then((settings) => settings.terminalSettings)),
+		);
+		//// TODO 这里有一个控制整个agent的工具，很多基础配置要从这里拿到
+		// this.toolRegistry.register(
+		// 	makeCodeWizTool(() => this.getSettings().then((settings) => settings.codewizSettings.codewizToolSettings)),
+		// );
 	}
 
 	public resolveWebviewView(webviewView: vscode.WebviewView) {
@@ -219,10 +231,22 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			LLM_SETTINGS_STORAGE_KEY,
 			{},
 		);
+		const terminalSettings = this.extensionContext.globalState.get(
+			TERMINAL_SETTINGS_STORAGE_KEY,
+			DEFAULT_TERMINAL_SETTINGS,
+		);
+
+		// codewiz 设置
+		const codewizSettings = this.extensionContext.globalState.get(
+			CODEWIZ_SETTINGS_STORAGE_KEY,
+			DEFAULT_CODEWIZ_SETTINGS,
+		);
 		const apiKey = (await this.extensionContext.secrets.get(LLM_API_KEY_SECRET_KEY)) ?? '';
 		return normalizeLLMSettings({
 			...stored,
 			apiKey,
+			terminalSettings,
+			codewizSettings,
 		});
 	}
 
@@ -238,9 +262,13 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// - rest 写入 globalState，负责恢复用户偏好
 		// - apiKey 写入 secrets，负责安全保管敏感字段
 		const normalized = normalizeLLMSettings(settings);
-		const { apiKey, ...rest } = normalized;
+		const { apiKey, terminalSettings, ...rest } = normalized;
 
+		// llm 配置写入 globalState
 		await this.extensionContext.globalState.update(LLM_SETTINGS_STORAGE_KEY, rest);
+
+		// 终端配置写入 globalState
+		await this.extensionContext.globalState.update(TERMINAL_SETTINGS_STORAGE_KEY, terminalSettings);
 
 		if (apiKey.trim()) {
 			await this.extensionContext.secrets.store(LLM_API_KEY_SECRET_KEY, apiKey.trim());

@@ -5,11 +5,11 @@ import { ComposerPanel } from './components/composer-panel';
 import { ContextPreview } from './components/context-preview';
 import { HeroSection } from './components/hero-section';
 import { QuickActionList } from './components/quick-action-list';
-import { SettingsPage } from './components/settings-page';
 import { ToolPanel } from './components/tool-panel';
 import { TopBar } from './components/top-bar';
 import { headerActions, modeOptions, quickActions, shortcutActions } from './config';
 import styles from './style.module.css';
+import { SettingsPage } from '../setting';
 
 export function HomePage() {
 	// 首页和设置页共享同一份扩展侧状态，这里只负责根据 activePage 切换视图。
@@ -47,9 +47,6 @@ export function HomePage() {
 					<main className={styles.settingsViewport}>
 						<SettingsPage
 							viewModel={state.llm}
-							onBack={() => {
-								navigate('home');
-							}}
 							onSave={(settings) => {
 								saveSettings(settings);
 								navigate('home');

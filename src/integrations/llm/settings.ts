@@ -40,6 +40,9 @@ export type ProviderPreset = {
 	models: ModelPreset[];
 };
 
+/**
+ * 设置相关
+ */
 export interface LLMSettings {
 	providerId: ProviderPresetId;
 	// 这里仍然保留 protocol，原因是最终构造 ProviderConfig 时需要它；
@@ -53,7 +56,77 @@ export interface LLMSettings {
 	baseUrl: string;
 	timeoutMs: number;
 	enableFallback: boolean;
+	// 终端配置
+	terminalSettings: TerminalSettings;
+	// codewiz 设置
+	codewizSettings: CodeWizSettings;
 }
+
+/**
+ * 整个 codewiz 的控制
+ */
+export interface CodeWizSettings {
+	// 是否启用 codewiz 功能
+	enable: boolean;
+}
+
+/**
+ * 终端配置
+ */
+export interface TerminalSettings {
+	allow: string[];
+	deny: string[];
+	shellIntegrationTimeoutSeconds: number;
+	outputLimitLines: number;
+	customDenyCommand?: string;
+}
+
+/**
+ * 允许的终端命令
+ */
+export const TERMINAL_ALLOW_OPTIONS = [
+	{ value: 'pnpm', label: 'pnpm' },
+	{ value: 'npm', label: 'npm' },
+	{ value: 'yarn', label: 'yarn' },
+	{ value: 'git', label: 'git' },
+	{ value: 'node', label: 'node' },
+	{ value: 'npx', label: 'npx' },
+	{ value: 'tsc', label: 'tsc' },
+	{ value: 'ls', label: 'ls' },
+	{ value: 'pwd', label: 'pwd' },
+	{ value: 'cat', label: 'cat' },
+] as const;
+
+/**
+ * 不允许的终端命令
+ */
+export const TERMINAL_DENY_OPTIONS = [
+	{ value: 'rm-root', label: '递归删除根目录' },
+	{ value: 'fork-bomb', label: 'Fork bomb' },
+	{ value: 'curl-pipe-shell', label: 'curl 管道执行 shell' },
+	{ value: 'wget-pipe-shell', label: 'wget 管道执行 shell' },
+	{ value: 'sudo', label: 'sudo 提权' },
+	{ value: 'dev-redirection', label: '重定向到 /dev' },
+	{ value: 'git-force-push', label: 'git 强制推送' },
+] as const;
+
+/**
+ * 默认终端配置
+ */
+export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
+	allow: TERMINAL_ALLOW_OPTIONS.map((option) => option.value),
+	deny: TERMINAL_DENY_OPTIONS.map((option) => option.value),
+	shellIntegrationTimeoutSeconds: 4,
+	outputLimitLines: 500,
+	customDenyCommand: '',
+};
+
+/**
+ * 默认 codewiz 配置
+ */
+export const DEFAULT_CODEWIZ_SETTINGS: CodeWizSettings = {
+	enable: false,
+};
 
 export interface LLMConfigurationViewModel {
 	settings: LLMSettings;
@@ -282,6 +355,8 @@ export const DEFAULT_LLM_SETTINGS: LLMSettings = {
 	baseUrl: getProviderPreset(DEFAULT_PROVIDER_ID).defaultBaseUrl,
 	timeoutMs: DEFAULT_TIMEOUT_MS,
 	enableFallback: false,
+	terminalSettings: DEFAULT_TERMINAL_SETTINGS,
+	codewizSettings: DEFAULT_CODEWIZ_SETTINGS,
 };
 
 // 根据 providerId 取预设；兜底返回第一个，避免配置损坏时页面直接报错。
@@ -320,6 +395,7 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 	const baseUrl = useCustomBaseUrl
 		? input.baseUrl?.trim() || provider.defaultBaseUrl
 		: provider.defaultBaseUrl;
+	const terminalSettings = input.terminalSettings ?? DEFAULT_TERMINAL_SETTINGS;
 
 	return {
 		providerId: provider.id,
@@ -330,6 +406,20 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		baseUrl,
 		timeoutMs: input.timeoutMs && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_TIMEOUT_MS,
 		enableFallback: input.enableFallback ?? DEFAULT_LLM_SETTINGS.enableFallback,
+		terminalSettings: {
+			allow: [...terminalSettings.allow],
+			deny: [...terminalSettings.deny],
+			shellIntegrationTimeoutSeconds:
+				terminalSettings.shellIntegrationTimeoutSeconds > 0
+					? terminalSettings.shellIntegrationTimeoutSeconds
+					: DEFAULT_TERMINAL_SETTINGS.shellIntegrationTimeoutSeconds,
+			outputLimitLines:
+				terminalSettings.outputLimitLines > 0
+					? terminalSettings.outputLimitLines
+					: DEFAULT_TERMINAL_SETTINGS.outputLimitLines,
+			customDenyCommand: terminalSettings.customDenyCommand?.trim() ?? '',
+		},
+		codewizSettings: input.codewizSettings ?? DEFAULT_CODEWIZ_SETTINGS,
 	};
 }
 

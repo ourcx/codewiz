@@ -1,0 +1,259 @@
+.settingsPage {
+	width: 100%;
+	min-height: 100%;
+	margin: 0 auto;
+	overflow-x: auto;
+}
+
+.settingsPage::-webkit-scrollbar {
+	display: none;
+}
+
+.settingsHeader {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+}
+
+.settingsHeaderActions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.settingsEyebrow {
+	margin: 0 0 8px;
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: rgba(255, 255, 255, 0.46);
+}
+
+.settingsTitle {
+	margin: 0;
+	font-size: 28px;
+	line-height: 1.2;
+	color: #fff;
+}
+
+.settingsShell {
+	display: grid;
+	grid-template-columns: 50px minmax(0, 1fr);
+	gap: 20px;
+	min-height: 100%;
+}
+
+.settingsMain {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 20px;
+}
+
+.settingsTabs {
+	display: flex;
+	position: relative;
+	flex-direction: column;
+	gap: 8px;
+	padding: 0;
+	border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.settingsTab {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 56px;
+	height: 56px;
+	padding: 0;
+	border: 0;
+	border-left: 3px solid transparent;
+	border-radius: 0;
+	background: transparent;
+	color: rgba(255, 255, 255, 0.58);
+	cursor: pointer;
+}
+
+.settingsTabActive {
+	border-left-color: #d8d8d8;
+	background: rgba(210, 210, 210, 0.18);
+	color: #f2f2f2;
+}
+
+.settingsTabIcon {
+	width: 22px;
+	height: 22px;
+}
+
+.settingsContent {
+	min-width: 0;
+}
+
+.settingsCard {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	padding: 18px;
+	border-radius: 14px;
+	background: #151515;
+}
+
+.settingsSectionHeading {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.settingsSectionTitle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	font-size: 18px;
+	line-height: 1.3;
+	color: #fff;
+}
+
+.settingsSectionDescription {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.6;
+	color: rgba(255, 255, 255, 0.62);
+}
+
+.formGrid {
+	display: grid;
+	gap: 16px;
+}
+
+.formField {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.fieldLabel {
+	font-size: 13px;
+	font-weight: 600;
+	color: #fff;
+}
+
+.fieldHint {
+	font-size: 12px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.54);
+}
+
+.toggleRow {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.checkboxLabel {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13px;
+	color: #fff;
+}
+
+.checkboxLabel input {
+	margin: 0;
+}
+
+.helpText {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.6);
+}
+
+.inlineLink {
+	margin-left: 6px;
+	color: #cfcfcf;
+	text-decoration: none;
+}
+
+.inlineLink:hover {
+	color: #fff;
+	text-decoration: underline;
+}
+
+.primaryButton,
+.secondaryButton {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 8px 14px;
+	border: none;
+	border-radius: 8px;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.primaryButton {
+	background: #d7d7d7;
+	color: #111;
+}
+
+.primaryButton:hover {
+	background: #f0f0f0;
+}
+
+.secondaryButton {
+	background: #222;
+	color: var(--vscode-foreground);
+}
+
+.secondaryButton:hover {
+	background: #2c2c2c;
+}
+
+.terminalSettingsList {
+	display: grid;
+	gap: 12px;
+}
+
+.terminalSettingItem {
+	display: flex;
+	flex-direction: column;
+}
+
+.terminalRuleGrid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px 16px;
+	margin-top: 8px;
+}
+
+.terminalRuntimeGrid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+	.terminalRuleGrid,
+	.terminalRuntimeGrid {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (max-width: 640px) {
+	.settingsShell {
+		grid-template-columns: 56px minmax(0, 1fr);
+		gap: 12px;
+	}
+
+	.settingsTabs {
+		padding-right: 8px;
+	}
+
+	.settingsTab {
+		width: 48px;
+	}
+}

@@ -1,5 +1,9 @@
 import React from 'react';
 
+import {
+	DEFAULT_CODEWIZ_SETTINGS,
+	DEFAULT_TERMINAL_SETTINGS,
+} from '../../integrations/llm/settings';
 import type {
 	ExtensionToWebviewMessage,
 	WebviewState,
@@ -45,6 +49,8 @@ function createFallbackState(): WebviewState {
 				baseUrl: '',
 				timeoutMs: 60_000,
 				enableFallback: false,
+				terminalSettings: DEFAULT_TERMINAL_SETTINGS,
+				codewizSettings: DEFAULT_CODEWIZ_SETTINGS,
 			},
 			providers: [],
 			provider: {
