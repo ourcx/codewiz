@@ -87,7 +87,7 @@ export interface ToolExecutionState {
 	// createdAt 记录这次 tool_call 首次被模型发起的时间，用来插入对话时间线。
 	createdAt: number;
 	toolName: string;
-	category: 'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp';
+	category: 'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp' | 'sub_agent';
 	status: ToolExecutionStatus;
 	argsPreview: string;
 	// 流式工具的运行中输出，比如 terminal stdout/stderr。

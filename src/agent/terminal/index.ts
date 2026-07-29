@@ -20,7 +20,7 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 	return defineAgentTool<TerminalToolArgs>({
 		name: 'terminal_execute',
 		description:
-			'Execute a terminal command inside the current workspace. Use for build, install, test, and repository inspection tasks.',
+			'Execute a specific terminal command inside the current workspace. Use for explicit build, install, test, or exact shell-output requests. For broad project analysis or codebase exploration, prefer the sub_agent tool.',
 		inputSchema: {
 			type: 'object',
 			properties: {

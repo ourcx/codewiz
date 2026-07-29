@@ -1,3 +1,5 @@
+import type React from 'react';
+
 import { Button } from '../../components/Button';
 import ReadonlyTerminal from '../../components/ReadonlyTerminal';
 import type { WebviewState } from '../../types';
@@ -21,15 +23,35 @@ function renderToolResult(execution: ToolPanelProps['execution']) {
 	return (
 		<>
 			{execution.liveOutput ? (
-				<pre className={styles.toolLiveOutput}>{execution.liveOutput}</pre>
+				<CollapsedToolBlock title="工具输出">
+					<pre className={styles.toolLiveOutput}>{execution.liveOutput}</pre>
+				</CollapsedToolBlock>
 			) : null}
 			{execution.resultView?.type === 'text' ? (
-				<pre className={styles.toolResultText}>{execution.resultView.text}</pre>
+				<CollapsedToolBlock title="工具结果">
+					<pre className={styles.toolResultText}>{execution.resultView.text}</pre>
+				</CollapsedToolBlock>
 			) : null}
 			{execution.resultView?.type === 'json' ? (
-				<pre className={styles.toolResultText}>{execution.resultView.json}</pre>
+				<CollapsedToolBlock title="工具结果">
+					<pre className={styles.toolResultText}>{execution.resultView.json}</pre>
+				</CollapsedToolBlock>
 			) : null}
 		</>
+	);
+}
+/**
+ * 折叠工具结果块
+ * @param title 块标题
+ * @param children 块内容
+ * @returns 折叠工具结果块组件
+ */
+function CollapsedToolBlock({ title, children }: { title: string; children: React.ReactNode }) {
+	return (
+		<details className={styles.toolCollapse}>
+			<summary className={styles.toolCollapseSummary}>{title}</summary>
+			<div className={styles.toolCollapseContent}>{children}</div>
+		</details>
 	);
 }
 
@@ -45,7 +67,9 @@ export function ToolPanel({ execution, approval, onApprove, onDeny }: ToolPanelP
 			</div>
 			{approval ? <p className={styles.toolApprovalSummary}>{approval.summary}</p> : null}
 			{execution.category !== 'terminal' ? (
-				<pre className={styles.toolArgsPreview}>{execution.argsPreview}</pre>
+				<CollapsedToolBlock title="工具输入">
+					<pre className={styles.toolArgsPreview}>{execution.argsPreview}</pre>
+				</CollapsedToolBlock>
 			) : null}
 			{approval ? (
 				<div className={styles.toolApprovalActions}>

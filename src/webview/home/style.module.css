@@ -347,12 +347,28 @@
 	color: rgba(255, 255, 255, 0.78);
 }
 
+.toolCollapse {
+	border: 1px solid rgba(255, 255, 255, 0.06);
+	background: #111;
+}
+
+.toolCollapseSummary {
+	padding: 7px 9px;
+	font-size: 11px;
+	color: rgba(255, 255, 255, 0.62);
+	cursor: pointer;
+	user-select: none;
+}
+
+.toolCollapseContent {
+	border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
 .toolArgsPreview,
 .toolLiveOutput,
 .toolResultText {
 	margin: 0;
-	padding: 8px 10px;
-	border-radius: 8px;
+	padding: 8px 9px;
 	background: #111;
 	font-size: 11px;
 	line-height: 1.5;

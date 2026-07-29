@@ -10,8 +10,15 @@ import {
 } from './integrations/llm/settings.js';
 import { createLLMClient } from './integrations/llm/index.js';
 import { PRODUCT_INFORMATION } from './integrations/prompt/PRODUCT_INFORMATION.js';
-import { makeBuiltinEchoTool, makeTerminalTool, runAgent, ToolRegistry } from './agent/index.js';
-import type { AgentTool } from './agent/index.js';
+import {
+	makeBuiltinEchoTool,
+	makeSubAgentTool,
+	makeTerminalTool,
+	runAgent,
+	TraeCliSubAgentProvider,
+	ToolRegistry,
+} from './agent/index.js';
+import type { AgentTool, SubAgentSharedContext } from './agent/index.js';
 import type { LLMMessage } from './chat/basics/message.js';
 import type {
 	ChatMessageState,
@@ -100,8 +107,11 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			},
 		);
 		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
-		// 再注册 terminal 工具，让模型可以在用户批准后执行受限命令。
+		// 再注册 sub_agent / terminal 工具，让模型可以按任务类型选择委托或执行命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
+		this.toolRegistry.register(
+			makeSubAgentTool(new TraeCliSubAgentProvider(), () => this.buildSubAgentSharedContext()),
+		);
 		this.toolRegistry.register(
 			makeTerminalTool(() => this.getSettings().then((settings) => settings.terminalSettings)),
 		);
@@ -469,6 +479,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				metadata: {
 					source: 'codeWiz.sidebar',
 					chatId,
+					sharedContext: this.buildSubAgentSharedContext(),
 				},
 				onUsage: (usage, step) => {
 					telemetry.track(
@@ -711,7 +722,14 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 这样模型既能看到用户刚选中的代码，也能看到当前对话历史。
 		const messages: LLMMessage[] = [];
 		//// TODO 这里是系统提示词，初始构造
-		const systemPromptParts = [PRODUCT_INFORMATION, TONE_AND_FORMATTING];
+		const systemPromptParts = [
+			PRODUCT_INFORMATION,
+			TONE_AND_FORMATTING,
+			'Tool routing rules:',
+			'- For broad project analysis, codebase exploration, architecture review, investigation, or multi-step research, call sub_agent first and delegate the task with permissionMode="plan".',
+			'- Use terminal_execute only when the user asks to run a specific shell command, build, test, install, or inspect a precise file/command output.',
+			'- Do not replace a sub_agent delegation with ad-hoc ls/cat/rg commands unless the user explicitly asks for terminal commands.',
+		];
 
 		if (this.latestContextMessage) {
 			systemPromptParts.push(
@@ -744,6 +762,33 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		}
 
 		return messages;
+	}
+	/**
+	 * 构建子代理共享上下文
+	 * @returns 子代理共享上下文
+	 * @description 构建子代理共享上下文，包含工作根目录、编辑器上下文、最近消息等。
+	 */
+	private buildSubAgentSharedContext(): SubAgentSharedContext {
+		const recentMessages = this.chatMessages
+			.filter((message) => message.status !== 'error' && message.content.trim())
+			.slice(-6)
+			.map((message) => ({
+				role: message.role,
+				content: message.content,
+			}));
+
+		return {
+			workspaceRoot: this.getWorkspaceCwd(),
+			editorContext: this.latestContextMessage
+				? {
+						title: this.latestContextMessage.title,
+						fileName: this.latestContextMessage.fileName,
+						language: this.latestContextMessage.language,
+						content: this.latestContextMessage.content,
+					}
+				: undefined,
+			recentMessages,
+		};
 	}
 
 	/**

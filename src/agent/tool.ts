@@ -1,8 +1,20 @@
 import type { JSONSchema, LLMTool } from '../chat/basics/tool.js';
 
 // 统一的工具分类，主要给上层做筛选、审批和后续埋点用。
-export type AgentToolCategory = 'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp';
+/**
+ * 工具分类
+ * @description 工具分类，主要给上层做筛选、审批和后续埋点用。
+ */
+export type AgentToolCategory = 'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp' | 'sub_agent';
+/**
+ * 工具副作用
+ * @description 工具副作用，主要给上层做筛选、审批和后续埋点用。
+ */
 export type AgentToolSideEffect = 'none' | 'read' | 'write' | 'destructive';
+/**
+ * 工具审批
+ * @description 工具审批，主要给上层做筛选、审批和后续埋点用。
+ */
 export type AgentToolApproval = 'never' | 'once' | 'always';
 
 // ToolCtx 是 agent runtime 注入给 handler 的执行上下文。
