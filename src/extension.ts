@@ -60,6 +60,7 @@ type StoredLLMSettings = Omit<LLMSettings, 'apiKey'>;
 class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = 'codeWiz.sidebar';
 	private view?: vscode.WebviewView;
+	private readonly statusBarItem: vscode.StatusBarItem;
 	// 缓存最近一次上下文消息，这样页面切换或重新渲染后仍能恢复展示。
 	private latestContextMessage: SidebarContextMessage | null = null;
 	// 扩展侧维护当前页面路由，webview 刷新后可以重新恢复到正确页面。
@@ -84,6 +85,11 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		private readonly extensionUri: vscode.Uri,
 		private readonly extensionContext: vscode.ExtensionContext,
 	) {
+		this.statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+		this.statusBarItem.command = 'codeWiz.openSidebar';
+		this.statusBarItem.show();
+		this.extensionContext.subscriptions.push(this.statusBarItem);
+		this.setStatus('ready');
 		this.fluxOutput = vscode.window.createOutputChannel('CodeWiz Flux');
 		this.extensionContext.subscriptions.push(this.fluxOutput);
 		this.fluxHooks = new FluxHookReporter(
@@ -145,6 +151,33 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 	public dispose() {
 		this.fluxHooks.endSession();
+	}
+
+	private setStatus(status: 'ready' | 'generating' | 'approval' | 'error', detail?: string) {
+		const statusView = {
+			ready: { text: '$(sparkle) codeWiz', tooltip: 'codeWiz 就绪' },
+			generating: { text: '$(loading~spin) codeWiz', tooltip: 'codeWiz 正在生成回复' },
+			approval: { text: '$(shield) codeWiz', tooltip: 'codeWiz 等待工具审批' },
+			error: { text: '$(error) codeWiz', tooltip: 'codeWiz 最近一次请求失败' },
+		}[status];
+		this.statusBarItem.text = statusView.text;
+		this.statusBarItem.tooltip = detail ? `${statusView.tooltip}\n${detail}` : statusView.tooltip;
+		this.statusBarItem.backgroundColor =
+			status === 'error'
+				? new vscode.ThemeColor('statusBarItem.errorBackground')
+				: status === 'approval'
+					? new vscode.ThemeColor('statusBarItem.warningBackground')
+					: undefined;
+	}
+
+	private async notifyApprovalRequired() {
+		const action = await vscode.window.showWarningMessage(
+			'codeWiz 正在等待工具审批。',
+			'打开 codeWiz',
+		);
+		if (action === '打开 codeWiz') {
+			await vscode.commands.executeCommand('codeWiz.openSidebar');
+		}
 	}
 
 	private async handleWebviewMessage(message: WebviewToExtensionMessage) {
@@ -357,7 +390,6 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			});
 			return;
 		}
-
 		const savedSettings = await this.getSettings();
 		const settings = normalizeLLMSettings({
 			...savedSettings,
@@ -371,6 +403,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			});
 			return;
 		}
+		this.setStatus('generating');
 		telemetry.track(
 			'chat.send',
 			{
@@ -437,6 +470,17 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					source: 'codeWiz.sidebar',
 					chatId,
 				},
+				onUsage: (usage, step) => {
+					telemetry.track(
+						'llm.usage',
+						{
+							inputTokens: usage.inputTokens,
+							outputTokens: usage.outputTokens,
+							step,
+						},
+						{ chatId },
+					);
+				},
 				onTextDelta: async (delta) => {
 					if (!firstTokenAt) {
 						firstTokenAt = Date.now();
@@ -455,6 +499,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					await this.postState();
 				},
 				onToolCall: async (tool, args, toolCallId, requiresApproval) => {
+					toolStartedAt.set(toolCallId, Date.now());
 					this.fluxHooks.toolStart(tool.name, args);
 					telemetry.track(
 						'tool.call',
@@ -528,6 +573,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				},
 				{ chatId },
 			);
+			this.setStatus('ready');
 		} catch (error) {
 			telemetry.track(
 				'chat.error',
@@ -539,6 +585,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				{ chatId },
 			);
 			log().error('chat failed', error);
+			this.setStatus('error', error instanceof Error ? error.message : undefined);
 			if (abortController.signal.aborted) {
 				this.updateChatMessage(assistantMessageId, (current) => ({
 					...current,
@@ -549,6 +596,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			}
 
 			const errorMessage = error instanceof Error ? error.message : '请求模型失败，请稍后重试。';
+			void vscode.window.showErrorMessage(`codeWiz 请求失败：${errorMessage}`);
 			this.updateChatMessage(assistantMessageId, (current) => ({
 				...current,
 				content: current.content || errorMessage,
@@ -585,6 +633,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	 */
 	private async stopMessage() {
 		telemetry.track('chat.stop', { pendingApprovals: this.toolApprovalResolvers.size });
+		this.setStatus('ready');
 		// 停止按钮只做一件事：中止当前 AbortController。
 		// 真正的状态收尾统一放在 sendMessage 的 finally 里，避免分散处理。
 		this.activeChatAbortController?.abort();
@@ -602,6 +651,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 这里只移除“是否显示审批按钮”的 pending 状态，执行卡片本身仍保留在 executions 里。
 		// 然后 resolve 对应 Promise，让 runAgent 继续执行或写入 user_denied。
 		this.pendingToolApprovals = this.pendingToolApprovals.filter((item) => item.id !== requestId);
+		if (this.pendingToolApprovals.length === 0 && this.isStreaming) {
+			this.setStatus('generating');
+		}
 		const resolver = this.toolApprovalResolvers.get(requestId);
 		this.toolApprovalResolvers.delete(requestId);
 		resolver?.(approved);
@@ -631,6 +683,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			summary: `${tool.name} 需要你的批准后才能执行。`,
 		};
 		this.pendingToolApprovals = [...this.pendingToolApprovals, approval];
+		this.setStatus('approval');
+		void this.notifyApprovalRequired();
 		this.upsertToolExecution({
 			id: requestId,
 			createdAt: Date.now(),
@@ -983,6 +1037,7 @@ export function activate(context: vscode.ExtensionContext) {
 		openSidebarCommand,
 		addSelectedCodeCommand,
 		addCurrentFileCommand,
+		openLogFolderCommand,
 	);
 }
 

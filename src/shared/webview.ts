@@ -160,5 +160,5 @@ export type WebviewToExtensionMessage =
 	| {
 			type: 'telemetry/event';
 			name: string;
-			props: Record<string, unknown>;
+			props?: Record<string, unknown>;
 	  };

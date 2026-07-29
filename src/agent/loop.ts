@@ -4,6 +4,7 @@ import type { LLMToolChoice } from '../chat/basics/tool.js';
 
 import type { AnyAgentTool, ToolCtx } from './tool.js';
 import type { ToolRegistry } from './registry.js';
+import type { LLMUsage } from '../chat/index.js';
 
 // runAgent 的入参是“单次 agent 会话”的配置。
 // 注意这里接收的是已经构造好的 messages，而不是 userInput，
@@ -36,6 +37,7 @@ export interface RunAgentOptions {
 	) => void;
 	onToolChunk?: (tool: AnyAgentTool, chunk: string, toolCallId: string) => void;
 	onToolResult?: (tool: AnyAgentTool, result: unknown, toolCallId: string) => void;
+	onUsage?: (usage: LLMUsage, step: number) => void;
 }
 
 // 返回最终消息列表，方便后续如果要做会话持久化或调试回放，可以直接拿到完整轨迹。
@@ -87,6 +89,11 @@ export async function runAgent(
 				// 文本增量可以立即透传给 UI，保持普通聊天的流式体验。
 				assistantText += event.delta;
 				options.onTextDelta?.(event.delta);
+				continue;
+			}
+
+			if (event.type === 'usage') {
+				options.onUsage?.(event.usage, step);
 				continue;
 			}
 

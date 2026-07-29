@@ -150,6 +150,10 @@ export function useExtensionMessage() {
 			// 页面只提交表单草稿，真正的归一化、持久化、安全存储都在扩展侧做。
 			postMessage({ type: 'settings/save', settings });
 		},
+		trackEvent(name: string, props?: Record<string, unknown>) {
+			// Webview 没有文件系统，结构化埋点统一转发到扩展侧落盘。
+			postMessage({ type: 'telemetry/event', name, props });
+		},
 		sendChat(message: string, model: string) {
 			// 聊天发送也只表达“我要发什么”，真正请求 LLM、维护流式状态都交给扩展侧。
 			postMessage({ type: 'chat/send', message, model });

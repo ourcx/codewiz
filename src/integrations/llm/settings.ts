@@ -70,7 +70,7 @@ export interface CodeWizSettings {
 	// 是否启用 codewiz 功能
 	enable: boolean;
 	// 埋点级别
-	telemetryLevel?: TelemetryLevel;
+	telemetryLevel: TelemetryLevel;
 }
 
 /**
@@ -129,6 +129,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
  */
 export const DEFAULT_CODEWIZ_SETTINGS: CodeWizSettings = {
 	enable: false,
+	telemetryLevel: 'metrics',
 };
 
 export interface LLMConfigurationViewModel {
@@ -422,7 +423,10 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 					: DEFAULT_TERMINAL_SETTINGS.outputLimitLines,
 			customDenyCommand: terminalSettings.customDenyCommand?.trim() ?? '',
 		},
-		codewizSettings: input.codewizSettings ?? DEFAULT_CODEWIZ_SETTINGS,
+		codewizSettings: {
+			...DEFAULT_CODEWIZ_SETTINGS,
+			...(input.codewizSettings ?? {}),
+		},
 	};
 }
 

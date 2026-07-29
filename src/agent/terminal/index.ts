@@ -4,6 +4,7 @@ import { checkCommand } from './commandGuard.js';
 import { run } from './terminalExecutor.js';
 import * as vscode from 'vscode';
 import type { TerminalSettings } from '../../integrations/llm/settings.js';
+import { telemetry } from '../../integrations/telemetry/index.js';
 
 export type TerminalToolArgs = Record<string, unknown> & {
 	command: string;
@@ -48,6 +49,14 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 			// 先走本地命令守卫：模型无法绕过 allowlist / denylist。
 			const terminalSettings = getTerminalSettings ? await getTerminalSettings() : undefined;
 			const verdict = checkCommand(command, resolvedCwd, root, terminalSettings);
+			const commandHead = command.trim().split(/\s+/)[0] ?? '';
+			telemetry.track('terminal.guard', {
+				blocked: verdict.blocked,
+				needApproval: verdict.needApproval,
+				reason: verdict.reason,
+				// 只记录命令首词，避免路径和参数泄露。
+				commandHead,
+			});
 			if (verdict.blocked) {
 				return {
 					ok: false,
@@ -74,6 +83,7 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 				}
 			}
 
+			const startedAt = Date.now();
 			const result = await run(command, {
 				cwd: executionCwd,
 				timeoutMs: terminalSettings?.shellIntegrationTimeoutSeconds
@@ -86,6 +96,14 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 					// 不再额外开独立 TerminalPanel，统一复用侧边栏 ToolPanel 的 liveOutput。
 					ctx.stream?.(chunk);
 				},
+			});
+			telemetry.track('terminal.result', {
+				commandHead,
+				exitCode: result.exitCode,
+				durationMs: Date.now() - startedAt,
+				timedOut: result.timedOut,
+				truncated: result.truncated,
+				outputChars: result.stdout.length,
 			});
 
 			return {

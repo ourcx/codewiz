@@ -43,6 +43,10 @@
 			{
 				"command": "codeWiz.addCurrentFile",
 				"title": "添加文件"
+			},
+			{
+				"command": "codeWiz.openLogFolder",
+				"title": "codeWiz: 打开本地日志目录"
 			}
 		],
 		"submenus": [
