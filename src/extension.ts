@@ -35,6 +35,7 @@ import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.j
 import { FluxHookReporter } from './integrations/flux/hooks.js';
 import { initTelemetry, log, telemetry, textMeta } from './integrations/telemetry/index.js';
 import { LLMError } from './chat/index.js';
+import { MainAiSubAgentProvider } from './agent/subAgent/provider/mainCli.js';
 
 /** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
@@ -109,11 +110,25 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
 		// 再注册 sub_agent / terminal 工具，让模型可以按任务类型选择委托或执行命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
+		// 注册 trae-cli 子代理工具
 		this.toolRegistry.register(
 			makeSubAgentTool(
 				'sub_agent_planner_trae',
 				'trae-cli组成的 sub-agent，但是由于是公司的，需要排队，会比较慢，默认使用模型是 gpt-5.6 sol，推荐当做计划工具使用',
 				new TraeCliSubAgentProvider(() => this.getSubAgentTimeoutMs()),
+				() => this.buildSubAgentSharedContext(),
+			),
+		);
+		// 注册 主 ai 的子代理工具
+		this.toolRegistry.register(
+			makeSubAgentTool(
+				'sub_agent_worker_main',
+				'主ai组成的 sub-agent，默认使用模型是和主ai相同的模型，推荐当做工作工具使用',
+				new MainAiSubAgentProvider(
+					() => this.getSubAgentTimeoutMs(),
+					() => this.toolRegistry,
+					() => this.getSettings(),
+				),
 				() => this.buildSubAgentSharedContext(),
 			),
 		);

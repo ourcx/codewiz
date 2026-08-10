@@ -51,7 +51,7 @@ function CollapsedToolBlock({ title, children }: { title: string; children: Reac
 		<details className={styles.toolCollapse}>
 			<summary className={styles.toolCollapseSummary}>
 				<span className={styles.toolCollapseIcon} aria-hidden="true">
-					加载中....
+					◌
 				</span>
 				<span>{title}</span>
 			</summary>

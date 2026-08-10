@@ -12,6 +12,7 @@ export type SubAgentSharedContext = {
 		role: 'user' | 'assistant';
 		content: string;
 	}>;
+	model?: string;
 };
 
 export type SubAgentRunRequest = {
@@ -21,6 +22,7 @@ export type SubAgentRunRequest = {
 	sharedContext: SubAgentSharedContext;
 	signal: AbortSignal;
 	onChunk?: (chunk: string) => void;
+	model?: string;
 };
 
 export type SubAgentRunResult = {

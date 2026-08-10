@@ -182,6 +182,7 @@ export async function runAgent(
 			// handler 可以通过 stream 把运行日志发出去，但不直接碰 webview。
 			const ctx: ToolCtx = {
 				signal: baseSignal,
+				model: options.model,
 				userId: options.userId,
 				metadata: options.metadata,
 				stream: (chunk) => {

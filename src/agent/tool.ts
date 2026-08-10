@@ -26,6 +26,7 @@ export type AgentToolApproval = 'never' | 'once' | 'always';
 export interface ToolCtx {
 	signal: AbortSignal;
 	stream?: (chunk: string) => void;
+	model?: string;
 	userId?: string;
 	metadata?: Record<string, unknown>;
 }

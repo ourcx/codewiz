@@ -62,6 +62,7 @@ export function makeSubAgentTool(
 				sharedContext: getSharedContext(),
 				signal: ctx.signal,
 				onChunk: ctx.stream,
+				model: ctx.model,
 			});
 		},
 	});
