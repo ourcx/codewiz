@@ -10,12 +10,13 @@ import type {
 	SubAgentRunResult,
 	SubAgentSharedContext,
 } from './types.js';
-
-const DEFAULT_TIMEOUT_MS = 120_000;
-const MAX_OUTPUT_CHARS = 40_000;
-const MAX_CONTEXT_CHARS = 12_000;
-const MAX_MESSAGE_CHARS = 1_000;
-const MAX_REPORT_CHARS = 40_000;
+import {
+	DEFAULT_TIMEOUT_MS,
+	MAX_CONTEXT_CHARS,
+	MAX_MESSAGE_CHARS,
+	MAX_OUTPUT_CHARS,
+	MAX_REPORT_CHARS,
+} from './constant.js';
 
 /**
  * trae-cli 子代理提供器
@@ -24,15 +25,24 @@ export class TraeCliSubAgentProvider implements SubAgentProvider {
 	readonly id = 'trae-cli';
 	readonly label = 'TRAE CLI';
 
+	constructor(private readonly getTimeoutMs: () => number = () => DEFAULT_TIMEOUT_MS) {}
+
 	async run(request: SubAgentRunRequest): Promise<SubAgentRunResult> {
 		const workspaceRoot = request.sharedContext.workspaceRoot ?? process.cwd();
 		const prompt = buildSubAgentPrompt(request);
 		const reportFile = await createReportFilePath();
 		try {
 			const args = buildTraeExecArgs(request.permissionMode, workspaceRoot, reportFile);
-			const result = await runTraeCli(args, prompt, workspaceRoot, request.signal, (chunk) => {
-				request.onChunk?.(chunk);
-			});
+			const result = await runTraeCli(
+				args,
+				prompt,
+				workspaceRoot,
+				request.signal,
+				Math.max(30_000, this.getTimeoutMs()),
+				(chunk) => {
+					request.onChunk?.(chunk);
+				},
+			);
 			const report = await readReport(reportFile);
 
 			return {
@@ -188,6 +198,7 @@ function runTraeCli(
 	prompt: string,
 	cwd: string,
 	signal: AbortSignal,
+	timeoutMs: number,
 	onChunk: (chunk: string) => void,
 ): Promise<{ exitCode: number; timedOut: boolean; output: string }> {
 	return new Promise((resolve, reject) => {
@@ -221,7 +232,7 @@ function runTraeCli(
 		const timer = setTimeout(() => {
 			timedOut = true;
 			child.kill();
-		}, DEFAULT_TIMEOUT_MS);
+		}, timeoutMs);
 
 		const append = (chunk: Buffer | string) => {
 			const text = chunk.toString();

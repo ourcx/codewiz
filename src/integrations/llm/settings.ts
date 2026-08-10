@@ -80,6 +80,7 @@ export interface TerminalSettings {
 	allow: string[];
 	deny: string[];
 	shellIntegrationTimeoutSeconds: number;
+	subAgentTimeoutSeconds: number;
 	outputLimitLines: number;
 	customDenyCommand?: string;
 }
@@ -120,6 +121,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 	allow: TERMINAL_ALLOW_OPTIONS.map((option) => option.value),
 	deny: TERMINAL_DENY_OPTIONS.map((option) => option.value),
 	shellIntegrationTimeoutSeconds: 4,
+	subAgentTimeoutSeconds: 600,
 	outputLimitLines: 500,
 	customDenyCommand: '',
 };
@@ -417,6 +419,10 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 				terminalSettings.shellIntegrationTimeoutSeconds > 0
 					? terminalSettings.shellIntegrationTimeoutSeconds
 					: DEFAULT_TERMINAL_SETTINGS.shellIntegrationTimeoutSeconds,
+			subAgentTimeoutSeconds:
+				terminalSettings.subAgentTimeoutSeconds > 0
+					? terminalSettings.subAgentTimeoutSeconds
+					: DEFAULT_TERMINAL_SETTINGS.subAgentTimeoutSeconds,
 			outputLimitLines:
 				terminalSettings.outputLimitLines > 0
 					? terminalSettings.outputLimitLines

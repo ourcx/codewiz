@@ -49,7 +49,12 @@ function renderToolResult(execution: ToolPanelProps['execution']) {
 function CollapsedToolBlock({ title, children }: { title: string; children: React.ReactNode }) {
 	return (
 		<details className={styles.toolCollapse}>
-			<summary className={styles.toolCollapseSummary}>{title}</summary>
+			<summary className={styles.toolCollapseSummary}>
+				<span className={styles.toolCollapseIcon} aria-hidden="true">
+					加载中....
+				</span>
+				<span>{title}</span>
+			</summary>
 			<div className={styles.toolCollapseContent}>{children}</div>
 		</details>
 	);
@@ -61,7 +66,9 @@ export function ToolPanel({ execution, approval, onApprove, onDeny }: ToolPanelP
 	return (
 		<article className={styles.toolExecutionCard} aria-label={`工具调用 ${execution.toolName}`}>
 			<div className={styles.toolExecutionMeta}>
-				<span className={styles.messageRole}>工具调用</span>
+				<span className={styles.toolExecutionIcon} aria-hidden="true">
+					◈
+				</span>
 				<span className={styles.toolName}>{execution.toolName}</span>
 				<span className={styles.toolChip}>{execution.status}</span>
 			</div>

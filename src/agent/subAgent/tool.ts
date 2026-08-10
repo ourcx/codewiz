@@ -14,13 +14,16 @@ type SubAgentToolArgs = Record<string, unknown> & {
  * @description 创建子代理工具，用于委托任务给本地子代理。
  */
 export function makeSubAgentTool(
+	name: string,
+	description: string,
 	provider: SubAgentProvider,
 	getSharedContext: () => SubAgentSharedContext,
 ) {
 	return defineAgentTool<SubAgentToolArgs>({
-		name: 'sub_agent',
+		name,
 		description:
-			'Delegate a broad or focused repository analysis task to a local sub-agent. Prefer this over terminal_execute for project structure analysis, codebase exploration, investigation, or multi-step research. The sub-agent receives limited shared codeWiz context and returns findings or a plan.',
+			description +
+			'Delegate a broad or focused repository analysis task to a local sub-agent. Prefer this over terminal_execute for project structure analysis, codebase exploration, investigation, or multi-step research. The sub-agent receives limited shared codeWiz context and returns a final report. If it times out or fails, report the failure instead of switching to terminal_execute.',
 		inputSchema: {
 			type: 'object',
 			properties: {

@@ -312,10 +312,9 @@
 .toolExecutionCard {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
-	padding: 10px;
-	border-radius: 10px;
-	background: #1b1b1b;
+	gap: 6px;
+	padding: 4px 0;
+	background: transparent;
 }
 
 .toolApprovalMeta,
@@ -324,20 +323,32 @@
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 8px;
+	min-height: 28px;
+	color: rgba(210, 218, 232, 0.74);
+}
+
+.toolExecutionIcon,
+.toolCollapseIcon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	flex: none;
+	color: rgba(148, 163, 184, 0.72);
 }
 
 .toolChip {
-	padding: 2px 6px;
+	padding: 1px 6px;
 	border-radius: 999px;
-	background: rgba(255, 255, 255, 0.08);
+	background: rgba(255, 255, 255, 0.06);
 	font-size: 11px;
-	color: #fff;
+	color: rgba(210, 218, 232, 0.62);
 }
 
 .toolName {
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 600;
-	color: #fff;
+	color: rgba(225, 231, 242, 0.82);
 }
 
 .toolApprovalSummary {
@@ -348,33 +359,47 @@
 }
 
 .toolCollapse {
-	border: 1px solid rgba(255, 255, 255, 0.06);
-	background: #111;
+	margin-left: 14px;
+	border-left: 2px solid rgba(148, 163, 184, 0.24);
+	background: transparent;
 }
 
 .toolCollapseSummary {
-	padding: 7px 9px;
-	font-size: 11px;
-	color: rgba(255, 255, 255, 0.62);
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 0 7px 12px;
+	font-size: 13px;
+	letter-spacing: 0.01em;
+	color: rgba(190, 203, 224, 0.74);
 	cursor: pointer;
 	user-select: none;
 }
 
 .toolCollapseContent {
-	border-top: 1px solid rgba(255, 255, 255, 0.06);
+	max-height: 320px;
+	margin: 2px 0 8px 12px;
+	overflow: auto;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.045);
+	scrollbar-width: none;
+}
+
+.toolCollapseContent::-webkit-scrollbar {
+	display: none;
 }
 
 .toolArgsPreview,
 .toolLiveOutput,
 .toolResultText {
 	margin: 0;
-	padding: 8px 9px;
-	background: #111;
-	font-size: 11px;
-	line-height: 1.5;
+	padding: 12px 14px;
+	background: transparent;
+	font-size: 12px;
+	line-height: 1.65;
 	white-space: pre-wrap;
 	word-break: break-word;
-	color: rgba(255, 255, 255, 0.78);
+	color: rgba(225, 231, 242, 0.82);
 }
 
 .toolApprovalActions {

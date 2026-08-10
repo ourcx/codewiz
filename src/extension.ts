@@ -110,7 +110,12 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 再注册 sub_agent / terminal 工具，让模型可以按任务类型选择委托或执行命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
 		this.toolRegistry.register(
-			makeSubAgentTool(new TraeCliSubAgentProvider(), () => this.buildSubAgentSharedContext()),
+			makeSubAgentTool(
+				'sub_agent_planner_trae',
+				'trae-cli组成的 sub-agent，但是由于是公司的，需要排队，会比较慢，默认使用模型是 gpt-5.6 sol，推荐当做计划工具使用',
+				new TraeCliSubAgentProvider(() => this.getSubAgentTimeoutMs()),
+				() => this.buildSubAgentSharedContext(),
+			),
 		);
 		this.toolRegistry.register(
 			makeTerminalTool(() => this.getSettings().then((settings) => settings.terminalSettings)),
@@ -413,7 +418,6 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			});
 			return;
 		}
-		this.setStatus('generating');
 		telemetry.track(
 			'chat.send',
 			{
@@ -431,6 +435,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 		const userMessageId = crypto.randomUUID();
 		const assistantMessageId = crypto.randomUUID();
+		let currentAssistantMessageId = assistantMessageId;
+		let shouldStartNewAssistantMessage = false;
 
 		this.chatMessages = [
 			...this.chatMessages,
@@ -453,6 +459,54 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		];
 		this.isStreaming = true;
 		await this.postState();
+
+		/**
+		 * 确保有 assistant 消息在当前对话中
+		 * @returns 当前 assistant 消息的 id
+		 */
+		const ensureAssistantMessage = () => {
+			const current = this.chatMessages.find((item) => item.id === currentAssistantMessageId);
+			if (current && !shouldStartNewAssistantMessage) {
+				return currentAssistantMessageId;
+			}
+
+			currentAssistantMessageId = crypto.randomUUID();
+			shouldStartNewAssistantMessage = false;
+			this.chatMessages = [
+				...this.chatMessages,
+				{
+					id: currentAssistantMessageId,
+					role: 'assistant',
+					content: '',
+					createdAt: Date.now(),
+					status: 'streaming',
+					model: settings.model,
+				},
+			];
+			return currentAssistantMessageId;
+		};
+
+		/**
+		 * 关闭当前 assistant 消息段落
+		 */
+		const closeCurrentAssistantSegment = () => {
+			const current = this.chatMessages.find((item) => item.id === currentAssistantMessageId);
+			if (!current || current.role !== 'assistant') {
+				shouldStartNewAssistantMessage = true;
+				return;
+			}
+			if (!current.content.trim()) {
+				this.chatMessages = this.chatMessages.filter(
+					(item) => item.id !== currentAssistantMessageId,
+				);
+			} else if (current.status === 'streaming') {
+				this.updateChatMessage(currentAssistantMessageId, (message) => ({
+					...message,
+					status: 'done',
+				}));
+			}
+			shouldStartNewAssistantMessage = true;
+		};
 
 		const abortController = new AbortController();
 		this.activeChatAbortController = abortController;
@@ -493,6 +547,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					);
 				},
 				onTextDelta: async (delta) => {
+					const targetAssistantMessageId = ensureAssistantMessage();
 					if (!firstTokenAt) {
 						firstTokenAt = Date.now();
 						telemetry.track(
@@ -502,7 +557,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 						);
 					}
 					// 每拿到一个增量 token，就把 assistant 消息内容向后追加，再把完整 state 推回 webview。
-					this.updateChatMessage(assistantMessageId, (current) => ({
+					this.updateChatMessage(targetAssistantMessageId, (current) => ({
 						...current,
 						content: current.content + delta,
 						status: 'streaming',
@@ -510,6 +565,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					await this.postState();
 				},
 				onToolCall: async (tool, args, toolCallId, requiresApproval) => {
+					closeCurrentAssistantSegment();
 					toolStartedAt.set(toolCallId, Date.now());
 					this.fluxHooks.toolStart(tool.name, args);
 					telemetry.track(
@@ -564,6 +620,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 						status: this.isToolErrorResult(result) ? 'error' : 'done',
 						resultView: this.buildToolResultView(result),
 					}));
+					shouldStartNewAssistantMessage = true;
 					await this.postState();
 				},
 				onToolStart: async (tool, args, toolCallId) => {
@@ -598,7 +655,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			log().error('chat failed', error);
 			this.setStatus('error', error instanceof Error ? error.message : undefined);
 			if (abortController.signal.aborted) {
-				this.updateChatMessage(assistantMessageId, (current) => ({
+				const targetAssistantMessageId = ensureAssistantMessage();
+				this.updateChatMessage(targetAssistantMessageId, (current) => ({
 					...current,
 					status: current.content.trim() ? 'done' : 'error',
 					content: current.content.trim() ? current.content : '已停止生成。',
@@ -608,7 +666,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 			const errorMessage = error instanceof Error ? error.message : '请求模型失败，请稍后重试。';
 			void vscode.window.showErrorMessage(`codeWiz 请求失败：${errorMessage}`);
-			this.updateChatMessage(assistantMessageId, (current) => ({
+			const targetAssistantMessageId = ensureAssistantMessage();
+			this.updateChatMessage(targetAssistantMessageId, (current) => ({
 				...current,
 				content: current.content || errorMessage,
 				status: 'error',
@@ -622,19 +681,24 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				this.activeChatAbortController = undefined;
 			}
 			this.fluxHooks.stop(
-				this.chatMessages.find((item) => item.id === assistantMessageId)?.content,
+				this.chatMessages.find((item) => item.id === currentAssistantMessageId)?.content,
 			);
 			this.isStreaming = false;
-			this.updateChatMessage(assistantMessageId, (current) => {
-				if (current.status !== 'streaming') {
-					return current;
-				}
-				return {
-					...current,
-					status: current.content.trim() ? 'done' : 'error',
-					content: current.content.trim() ? current.content : '模型没有返回内容。',
-				};
-			});
+			this.chatMessages = this.chatMessages
+				.map((current) => {
+					if (current.role !== 'assistant' || current.status !== 'streaming') {
+						return current;
+					}
+					return {
+						...current,
+						status: current.content.trim() ? 'done' : 'error',
+						content: current.content.trim() ? current.content : '模型没有返回内容。',
+					} satisfies ChatMessageState;
+				})
+				.filter(
+					(current) =>
+						current.role !== 'assistant' || current.content.trim() || current.status === 'error',
+				);
 			await this.postState();
 		}
 	}
@@ -729,6 +793,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			'- For broad project analysis, codebase exploration, architecture review, investigation, or multi-step research, call sub_agent first and delegate the task with permissionMode="plan".',
 			'- Use terminal_execute only when the user asks to run a specific shell command, build, test, install, or inspect a precise file/command output.',
 			'- Do not replace a sub_agent delegation with ad-hoc ls/cat/rg commands unless the user explicitly asks for terminal commands.',
+			'- If sub_agent times out or fails, report that failure and ask the user whether to retry or adjust settings; do not silently switch to terminal_execute.',
 		];
 
 		if (this.latestContextMessage) {
@@ -932,6 +997,16 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 	private getWorkspaceCwd(): string | undefined {
 		return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	}
+
+	private getSubAgentTimeoutMs(): number {
+		const stored = this.extensionContext.globalState.get(
+			TERMINAL_SETTINGS_STORAGE_KEY,
+			DEFAULT_TERMINAL_SETTINGS,
+		);
+		return (
+			(stored.subAgentTimeoutSeconds ?? DEFAULT_TERMINAL_SETTINGS.subAgentTimeoutSeconds) * 1000
+		);
 	}
 
 	private getHtml(webview: vscode.Webview) {
