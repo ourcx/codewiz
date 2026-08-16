@@ -5,7 +5,8 @@ export type SettingsPageProps = {
 	onSave: (settings: LLMSettings) => void;
 };
 
-export type SettingsTab = 'api' | 'codewiz' | 'select' | 'terminal' | 'tools' | 'about';
+export type SettingsTab =
+	'api' | 'codewiz' | 'select' | 'subagent' | 'terminal' | 'tools' | 'about';
 
 export type SettingsSwitchShellProps = {
 	activeTab: SettingsTab;

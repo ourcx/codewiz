@@ -41,6 +41,14 @@ const ICON_PATHS: Record<SettingsTab, ReactElement> = {
 			<path d="m11.5 15.5 7-7" />
 		</>
 	),
+	// 子代理
+	subagent: (
+		<>
+			<circle cx="12" cy="7.2" r="2.2" />
+			<path d="M7 17.8a5 5 0 0 1 10 0" />
+			<path d="M5.5 12h-1.8M20.3 12h-1.8M12 20.3v-1.8" />
+		</>
+	),
 	// 框内光标
 	select: (
 		<>

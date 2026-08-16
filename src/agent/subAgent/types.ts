@@ -23,17 +23,37 @@ export type SubAgentRunRequest = {
 	signal: AbortSignal;
 	onChunk?: (chunk: string) => void;
 	model?: string;
+	recursionDepth?: number;
 };
 
-export type SubAgentRunResult = {
-	ok: boolean;
-	exitCode?: number;
-	timedOut?: boolean;
-	permissionMode: SubAgentPermissionMode;
-	sandboxMode?: string;
-	workspaceRoot?: string;
-	report: string;
+export type SubAgentStatus = 'ok' | 'partial' | 'failed';
+
+export type SubAgentEvidence = {
+	type: 'file' | 'url' | 'log';
+	ref: string;
+	snippet?: string;
 };
+
+export interface SubAgentResult<T> {
+	status: SubAgentStatus;
+	result: T | null;
+	evidence: SubAgentEvidence[];
+	meta: {
+		confidence: number;
+		tokens_used: number;
+		steps_used: number;
+		reason?: string;
+	};
+}
+
+export type SubAgentReport = {
+	summary: string;
+	findings: string[];
+	decisions: string[];
+	next_steps: string[];
+};
+
+export type SubAgentRunResult = SubAgentResult<SubAgentReport>;
 
 export interface SubAgentProvider {
 	id: string;

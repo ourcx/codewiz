@@ -6,6 +6,7 @@ import {
 	DEFAULT_CODEWIZ_SETTINGS,
 	DEFAULT_TERMINAL_SETTINGS,
 	normalizeLLMSettings,
+	type CodeWizSettings,
 	type LLMSettings,
 } from './integrations/llm/settings.js';
 import { createLLMClient } from './integrations/llm/index.js';
@@ -14,6 +15,7 @@ import {
 	makeBuiltinEchoTool,
 	makeSubAgentTool,
 	makeTerminalTool,
+	MainAiSubAgentProvider,
 	runAgent,
 	TraeCliSubAgentProvider,
 	ToolRegistry,
@@ -35,7 +37,6 @@ import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.j
 import { FluxHookReporter } from './integrations/flux/hooks.js';
 import { initTelemetry, log, telemetry, textMeta } from './integrations/telemetry/index.js';
 import { LLMError } from './chat/index.js';
-import { MainAiSubAgentProvider } from './agent/subAgent/provider/mainCli.js';
 
 /** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
@@ -115,7 +116,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			makeSubAgentTool(
 				'sub_agent_planner_trae',
 				'trae-cli组成的 sub-agent，但是由于是公司的，需要排队，会比较慢，默认使用模型是 gpt-5.6 sol，推荐当做计划工具使用',
-				new TraeCliSubAgentProvider(() => this.getSubAgentTimeoutMs()),
+				new TraeCliSubAgentProvider(
+					() => this.getSubAgentTimeoutMs(),
+					() => this.getSettings().then((settings) => settings.codewizSettings),
+				),
 				() => this.buildSubAgentSharedContext(),
 			),
 		);
@@ -132,6 +136,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				() => this.buildSubAgentSharedContext(),
 			),
 		);
+		// 终端工具
 		this.toolRegistry.register(
 			makeTerminalTool(() => this.getSettings().then((settings) => settings.terminalSettings)),
 		);
@@ -349,13 +354,14 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// - rest 写入 globalState，负责恢复用户偏好
 		// - apiKey 写入 secrets，负责安全保管敏感字段
 		const normalized = normalizeLLMSettings(settings);
-		const { apiKey, terminalSettings, ...rest } = normalized;
+		const { apiKey, terminalSettings, codewizSettings, ...rest } = normalized;
 
 		// llm 配置写入 globalState
 		await this.extensionContext.globalState.update(LLM_SETTINGS_STORAGE_KEY, rest);
 
 		// 终端配置写入 globalState
 		await this.extensionContext.globalState.update(TERMINAL_SETTINGS_STORAGE_KEY, terminalSettings);
+		await this.extensionContext.globalState.update(CODEWIZ_SETTINGS_STORAGE_KEY, codewizSettings);
 
 		if (apiKey.trim()) {
 			await this.extensionContext.secrets.store(LLM_API_KEY_SECRET_KEY, apiKey.trim());
@@ -851,7 +857,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private buildSubAgentSharedContext(): SubAgentSharedContext {
 		const recentMessages = this.chatMessages
 			.filter((message) => message.status !== 'error' && message.content.trim())
-			.slice(-6)
+			// 只允许添加最近 2 条消息，太多上下文不符合子代理是一个函数帧的设计理念
+			.slice(-2)
 			.map((message) => ({
 				role: message.role,
 				content: message.content,
@@ -1015,6 +1022,14 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	}
 
 	private getSubAgentTimeoutMs(): number {
+		const codewizSettings = this.extensionContext.globalState.get<Partial<CodeWizSettings>>(
+			CODEWIZ_SETTINGS_STORAGE_KEY,
+		);
+		if (codewizSettings?.defaultTimeoutMs && codewizSettings.defaultTimeoutMs > 0) {
+			return codewizSettings.defaultTimeoutMs;
+		}
+
+		// 兼容旧版本存放在 terminalSettings 中的秒级配置。
 		const stored = this.extensionContext.globalState.get(
 			TERMINAL_SETTINGS_STORAGE_KEY,
 			DEFAULT_TERMINAL_SETTINGS,

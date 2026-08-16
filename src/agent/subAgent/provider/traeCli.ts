@@ -2,20 +2,29 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { DEFAULT_TIMEOUT_MS } from '../../../integrations/constant.js';
+import {
+	DEFAULT_CODEWIZ_SETTINGS,
+	type CodeWizSettings,
+} from '../../../integrations/llm/settings.js';
 import type {
 	SubAgentPermissionMode,
 	SubAgentProvider,
 	SubAgentRunRequest,
 	SubAgentRunResult,
 } from '../types.js';
-import { DEFAULT_TIMEOUT_MS, MAX_OUTPUT_CHARS } from '../constant.js';
 import {
-	buildMissingReportMessage,
 	buildSubAgentEnv,
 	buildSubAgentPrompt,
 	createReportFilePath,
 	readReport,
 } from '../common.js';
+import {
+	failedSubAgentResult,
+	parseSubAgentResultJson,
+	SUB_AGENT_RESULT_SCHEMA,
+} from '../contract.js';
+import { enforceEvidenceProvenance, EvidenceLedger } from '../evidence.js';
 
 /**
  * trae-cli 子代理提供器
@@ -24,35 +33,77 @@ export class TraeCliSubAgentProvider implements SubAgentProvider {
 	readonly id = 'trae-cli';
 	readonly label = 'TRAE CLI';
 
-	constructor(private readonly getTimeoutMs: () => number = () => DEFAULT_TIMEOUT_MS) {}
+	constructor(
+		private readonly getTimeoutMs: () => number = () => DEFAULT_TIMEOUT_MS,
+		private readonly getCodeWizSettings: () =>
+			Partial<CodeWizSettings> | Promise<Partial<CodeWizSettings>> = () => ({}),
+	) {}
 
 	async run(request: SubAgentRunRequest): Promise<SubAgentRunResult> {
 		const workspaceRoot = request.sharedContext.workspaceRoot ?? process.cwd();
-		const prompt = buildSubAgentPrompt(request);
+		const evidenceLedger = new EvidenceLedger(request);
+		const codewizSettings = {
+			...DEFAULT_CODEWIZ_SETTINGS,
+			...(await this.getCodeWizSettings()),
+		};
+		const prompt = [
+			buildSubAgentPrompt(request, {
+				maxContextChars: codewizSettings.maxContextChars,
+				maxMessageChars: codewizSettings.maxMessageChars,
+				maxReportChars: codewizSettings.maxReportChars,
+			}),
+			'The host enforces the attached output schema. Return only the structured result.',
+			'Do not spawn or delegate to another sub-agent.',
+			'Only cite evidence that appears in actual tool output or the shared input context.',
+			'Before submitting, self-check that an ok result is non-empty and has verified evidence.',
+			'Set evidence.snippet and meta.reason to null when they do not apply.',
+			'Use 0 for tokens_used and steps_used if the CLI cannot measure them.',
+		].join('\n\n');
 		const reportFile = await createReportFilePath();
+		const schemaFile = path.join(path.dirname(reportFile), 'schema.json');
 		try {
-			const args = buildTraeExecArgs(request.permissionMode, workspaceRoot, reportFile);
+			await fs.writeFile(
+				schemaFile,
+				JSON.stringify({
+					$schema: 'https://json-schema.org/draft/2020-12/schema',
+					...SUB_AGENT_RESULT_SCHEMA,
+				}),
+				'utf8',
+			);
+			const args = buildTraeExecArgs(request.permissionMode, workspaceRoot, reportFile, schemaFile);
 			const result = await runTraeCli(
 				args,
 				prompt,
 				workspaceRoot,
 				request.signal,
-				Math.max(30_000, this.getTimeoutMs()),
+				Math.max(30_000, codewizSettings.defaultTimeoutMs || this.getTimeoutMs()),
+				codewizSettings.maxOutputChars,
 				(chunk) => {
 					request.onChunk?.(chunk);
 				},
 			);
-			const report = await readReport(reportFile);
-
-			return {
-				ok: result.exitCode === 0,
-				exitCode: result.exitCode,
-				timedOut: result.timedOut,
-				permissionMode: request.permissionMode,
-				sandboxMode: request.permissionMode === 'plan' ? 'read-only' : undefined,
-				workspaceRoot,
-				report: report || buildMissingReportMessage(result.output),
-			};
+			const report = await readReport(reportFile, codewizSettings.maxReportChars);
+			evidenceLedger.record(result.output);
+			if (result.timedOut) {
+				return failedSubAgentResult('TRAE CLI 子代理执行超时。');
+			}
+			if (result.exitCode !== 0) {
+				return failedSubAgentResult(
+					`TRAE CLI 子代理退出码为 ${result.exitCode}。${outputTail(result.output)}`,
+				);
+			}
+			if (!report) {
+				return failedSubAgentResult('TRAE CLI 子代理没有生成结构化结果。');
+			}
+			const structuredResult = parseSubAgentResultJson(report, {
+				tokensUsed: 0,
+				stepsUsed: 0,
+			});
+			return enforceEvidenceProvenance(structuredResult, evidenceLedger, workspaceRoot);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			request.onChunk?.(`TRAE CLI 子代理启动失败：${message}`);
+			return failedSubAgentResult(`TRAE CLI 子代理执行失败：${message}`);
 		} finally {
 			void fs.rm(path.dirname(reportFile), { recursive: true, force: true });
 		}
@@ -71,12 +122,33 @@ function buildTraeExecArgs(
 	mode: SubAgentPermissionMode,
 	workspaceRoot: string,
 	reportFile: string,
+	schemaFile: string,
 ): string[] {
-	const args = ['exec', '--ephemeral', '--color', 'never'];
+	const args = [
+		'exec',
+		'--ephemeral',
+		'--json',
+		'--color',
+		'never',
+		'--disallowed-tool',
+		'sub_agent',
+		'--disallowed-tool',
+		'sub_agent_worker_main',
+		'--disallowed-tool',
+		'sub_agent_planner_trae',
+	];
 	if (mode === 'plan') {
 		args.push('--sandbox', 'read-only');
 	}
-	args.push('--cd', workspaceRoot, '--output-last-message', reportFile, '-');
+	args.push(
+		'--cd',
+		workspaceRoot,
+		'--output-schema',
+		schemaFile,
+		'--output-last-message',
+		reportFile,
+		'-',
+	);
 	return args;
 }
 /**
@@ -95,6 +167,7 @@ function runTraeCli(
 	cwd: string,
 	signal: AbortSignal,
 	timeoutMs: number,
+	maxOutputChars: number,
 	onChunk: (chunk: string) => void,
 ): Promise<{ exitCode: number; timedOut: boolean; output: string }> {
 	return new Promise((resolve, reject) => {
@@ -132,8 +205,8 @@ function runTraeCli(
 
 		const append = (chunk: Buffer | string) => {
 			const text = chunk.toString();
-			if (output.length < MAX_OUTPUT_CHARS) {
-				output += text.slice(0, MAX_OUTPUT_CHARS - output.length);
+			if (output.length < maxOutputChars) {
+				output += text.slice(0, maxOutputChars - output.length);
 			}
 			onChunk(text);
 		};
@@ -153,4 +226,9 @@ function runTraeCli(
 		child.on('close', (code) => finish({ exitCode: code ?? 1, timedOut }));
 		child.stdin.end(prompt);
 	});
+}
+
+function outputTail(output: string): string {
+	const tail = output.trim().split('\n').slice(-5).join('\n');
+	return tail ? ` 输出尾部：${tail}` : '';
 }

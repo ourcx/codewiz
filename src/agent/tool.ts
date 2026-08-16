@@ -58,6 +58,7 @@ export function defineAgentTool<
 >(tool: {
 	name: string;
 	description?: string;
+	strict?: boolean;
 	inputSchema: JSONSchema;
 	category: AgentToolCategory;
 	sideEffect: AgentToolSideEffect;
@@ -77,6 +78,7 @@ export function toLlmTool(tool: AnyAgentTool): LLMTool {
 		type: 'function',
 		name: tool.name,
 		description: tool.description,
+		strict: tool.strict,
 		inputSchema: tool.inputSchema,
 	};
 }

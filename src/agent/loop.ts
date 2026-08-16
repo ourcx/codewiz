@@ -16,6 +16,7 @@ export interface RunAgentOptions {
 	temperature?: number;
 	topP?: number;
 	maxTokens?: number;
+	returnOnStepLimit?: boolean;
 	toolChoice?: LLMToolChoice;
 	signal?: AbortSignal;
 	metadata?: Record<string, unknown>;
@@ -45,6 +46,8 @@ export interface RunAgentResult {
 	messages: LLMMessage[];
 	steps: number;
 	lastAssistantText: string;
+	stoppedByStepLimit?: boolean;
+	stoppedByTokenLimit?: boolean;
 }
 
 // runAgent 是 src/chat 之上的一层循环：
@@ -63,6 +66,8 @@ export async function runAgent(
 	const baseSignal = options.signal ?? new AbortController().signal;
 	const toolTimeoutMs = options.toolTimeoutMs ?? 60_000;
 	const maxToolResultChars = options.maxToolResultChars ?? 20_000;
+	let lastAssistantText = '';
+	let stoppedByTokenLimit = false;
 
 	// 一个 step 表示“一次 LLM 调用 + 可能的一批 tool 执行”。
 	// 如果工具执行后还需要模型继续总结，就会进入下一轮 step。
@@ -104,6 +109,9 @@ export async function runAgent(
 			}
 
 			if (event.type === 'done') {
+				if (event.response.finishReason === 'length') {
+					stoppedByTokenLimit = true;
+				}
 				// 某些 provider 可能只在 done 里给出聚合后的 toolCalls，这里做一次兜底。
 				if (completedToolCalls.length === 0 && event.response.toolCalls?.length) {
 					completedToolCalls.push(...event.response.toolCalls);
@@ -127,6 +135,7 @@ export async function runAgent(
 			...(completedToolCalls.length ? { toolCalls: completedToolCalls } : {}),
 		};
 		messages.push(assistantMessage);
+		lastAssistantText = assistantText;
 		options.onAssistantMessage?.(assistantMessage);
 
 		if (completedToolCalls.length === 0) {
@@ -135,6 +144,7 @@ export async function runAgent(
 				messages,
 				steps: step + 1,
 				lastAssistantText: assistantText,
+				stoppedByTokenLimit,
 			};
 		}
 
@@ -215,6 +225,15 @@ export async function runAgent(
 		}
 	}
 
+	if (options.returnOnStepLimit) {
+		return {
+			messages,
+			steps: maxSteps,
+			lastAssistantText,
+			stoppedByStepLimit: true,
+			stoppedByTokenLimit,
+		};
+	}
 	throw new Error('agent step limit exceeded');
 }
 

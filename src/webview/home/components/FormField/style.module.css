@@ -1,0 +1,17 @@
+.formField {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.fieldLabel {
+	font-size: 13px;
+	font-weight: 600;
+	color: #fff;
+}
+
+.fieldHint {
+	font-size: 12px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.54);
+}

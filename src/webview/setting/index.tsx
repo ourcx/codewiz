@@ -7,6 +7,7 @@ import { TerminalSettingsPane } from './components/TerminalSettingsPane';
 import type { SettingsPageProps, SettingsSwitchShellProps, SettingsTab } from './types';
 import { ApiSettingsPane } from './components/ApiSettingsPane';
 import { CodeWizSettingsPane } from './components/PrimarySettingsPane';
+import { SubAgentSettingsPane } from './components/SubAgentSettingsPane';
 
 function SettingsSwitchShell({ activeTab, onTabChange, children }: SettingsSwitchShellProps) {
 	return (
@@ -26,6 +27,14 @@ function SettingsSwitchShell({ activeTab, onTabChange, children }: SettingsSwitc
 					icon="terminal"
 					onClick={() => {
 						onTabChange('terminal');
+					}}
+				/>
+				<TabButton
+					active={activeTab === 'subagent'}
+					label="子代理设置"
+					icon="subagent"
+					onClick={() => {
+						onTabChange('subagent');
 					}}
 				/>
 				<TabButton
@@ -87,6 +96,14 @@ export function SettingsPage({ viewModel, onSave }: SettingsPageProps) {
 							settings={settings.terminalSettings}
 							onChange={(terminalSettings) => {
 								updateSettings({ terminalSettings });
+							}}
+						/>
+					)}
+					{activeTab === 'subagent' && (
+						<SubAgentSettingsPane
+							codewizSettings={settings.codewizSettings}
+							onCodeWizChange={(codewizSettings) => {
+								updateSettings({ codewizSettings });
 							}}
 						/>
 					)}

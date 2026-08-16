@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { defineAgentTool } from '../tool.js';
-import { checkCommand } from './commandGuard.js';
+import { checkCommand, isReadOnlyWorkspaceCommand } from './commandGuard.js';
 import { run } from './terminalExecutor.js';
 import * as vscode from 'vscode';
 import type { TerminalSettings } from '../../integrations/llm/settings.js';
@@ -41,15 +41,21 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 		approval: 'always',
 		handler: async ({ command, cwd }, ctx) => {
 			const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
-			const resolvedCwd = cwd?.trim() ? cwd.trim() : '.';
+			const safeCommand = typeof command === 'string' ? command.trim() : '';
+			const resolvedCwd = typeof cwd === 'string' && cwd.trim() ? cwd.trim() : '.';
 			const executionCwd = path.isAbsolute(resolvedCwd)
 				? path.resolve(resolvedCwd)
 				: path.resolve(root, resolvedCwd);
 
 			// 先走本地命令守卫：模型无法绕过 allowlist / denylist。
 			const terminalSettings = getTerminalSettings ? await getTerminalSettings() : undefined;
-			const verdict = checkCommand(command, resolvedCwd, root, terminalSettings);
-			const commandHead = command.trim().split(/\s+/)[0] ?? '';
+			const readOnlyViolation =
+				ctx.metadata?.permissionMode === 'plan' &&
+				!isReadOnlyWorkspaceCommand(safeCommand, resolvedCwd, root);
+			const verdict = readOnlyViolation
+				? { blocked: true, needApproval: false, reason: 'plan mode allows read-only commands only' }
+				: checkCommand(safeCommand, resolvedCwd, root, terminalSettings);
+			const commandHead = safeCommand.split(/\s+/)[0] ?? '';
 			telemetry.track('terminal.guard', {
 				blocked: verdict.blocked,
 				needApproval: verdict.needApproval,
@@ -69,7 +75,7 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 			// 这和 agent loop 的统一审批不冲突：前者是产品级安全兜底，后者是通用工具审批入口。
 			if (verdict.needApproval) {
 				const ok = await vscode.window.showWarningMessage(
-					`AI 请求执行终端命令：${command}`,
+					`AI 请求执行终端命令：${safeCommand}`,
 					{ modal: true },
 					'允许',
 					'拒绝',
@@ -84,7 +90,7 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 			}
 
 			const startedAt = Date.now();
-			const result = await run(command, {
+			const result = await run(safeCommand, {
 				cwd: executionCwd,
 				timeoutMs: terminalSettings?.shellIntegrationTimeoutSeconds
 					? terminalSettings.shellIntegrationTimeoutSeconds * 1000
@@ -108,7 +114,7 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 
 			return {
 				ok: true,
-				command,
+				command: safeCommand,
 				cwd: executionCwd,
 				...result,
 			};

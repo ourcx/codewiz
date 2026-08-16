@@ -40,6 +40,57 @@ export interface Verdict {
 	reason?: string;
 }
 
+export function isReadOnlyWorkspaceCommand(
+	command: string,
+	cwd: string,
+	workspaceRoot: string,
+): boolean {
+	const trimmed = command.trim();
+	if (!trimmed || /[;&|><`$]/.test(trimmed)) {
+		return false;
+	}
+
+	const resolvedRoot = path.resolve(workspaceRoot);
+	const resolvedCwd = path.isAbsolute(cwd) ? path.resolve(cwd) : path.resolve(workspaceRoot, cwd);
+	if (!isInside(resolvedCwd, resolvedRoot)) {
+		return false;
+	}
+
+	const tokens = trimmed.split(/\s+/);
+	const executable = tokens[0];
+	if (executable === 'pwd') {
+		return tokens.length === 1;
+	}
+	if (executable === 'ls' || executable === 'cat') {
+		const paths = tokens.slice(1).filter((token) => !token.startsWith('-'));
+		return (
+			(executable !== 'cat' || paths.length > 0) &&
+			paths.every((item) => isInside(path.resolve(resolvedCwd, item), resolvedRoot))
+		);
+	}
+	if (executable !== 'git' || tokens.includes('-c')) {
+		return false;
+	}
+	if (tokens.slice(2).some((token) => token.startsWith('/') || token.startsWith('..'))) {
+		return false;
+	}
+
+	const subcommand = tokens[1];
+	if (subcommand === 'status' || subcommand === 'log' || subcommand === 'show') {
+		return !tokens.some((token) => token.startsWith('--output'));
+	}
+	if (subcommand === 'diff' || subcommand === 'grep' || subcommand === 'ls-files') {
+		return !tokens.some((token) => token.startsWith('--output'));
+	}
+	if (subcommand === 'rev-parse') {
+		return true;
+	}
+	if (subcommand === 'branch') {
+		return tokens.length === 2 || tokens.slice(2).every((token) => token.startsWith('-'));
+	}
+	return false;
+}
+
 export function checkCommand(
 	command: string,
 	cwd: string,
@@ -83,6 +134,11 @@ export function checkCommand(
 	}
 
 	return { blocked: false, needApproval: false };
+}
+
+function isInside(candidate: string, root: string): boolean {
+	const relative = path.relative(root, candidate);
+	return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 /**

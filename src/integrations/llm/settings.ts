@@ -4,6 +4,13 @@ import {
 	type ProviderConfig,
 	type WireApiType,
 } from '../../chat/config/providerConfig.js';
+import {
+	DEFAULT_TIMEOUT_MS,
+	MAX_CONTEXT_CHARS,
+	MAX_MESSAGE_CHARS,
+	MAX_OUTPUT_CHARS,
+	MAX_REPORT_CHARS,
+} from '../constant.js';
 import { type TelemetryLevel } from '../telemetry/types.js';
 
 export type ProviderPresetId = 'anthropic' | 'openai' | 'google' | 'doubao' | 'ollama';
@@ -71,6 +78,18 @@ export interface CodeWizSettings {
 	enable: boolean;
 	// 埋点级别
 	telemetryLevel: TelemetryLevel;
+	// 主 AI 子代理最多允许的模型循环步数
+	subAgentMaxSteps: number;
+	// 子代理默认超时时间
+	defaultTimeoutMs: number;
+	// 子代理最大输出字符数
+	maxOutputChars: number;
+	// 子代理最大上下文字符数
+	maxContextChars: number;
+	// 子代理最大消息字符数
+	maxMessageChars: number;
+	// 子代理最大报告字符数
+	maxReportChars: number;
 }
 
 /**
@@ -132,6 +151,12 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 export const DEFAULT_CODEWIZ_SETTINGS: CodeWizSettings = {
 	enable: false,
 	telemetryLevel: 'metrics',
+	subAgentMaxSteps: 12,
+	defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
+	maxOutputChars: MAX_OUTPUT_CHARS,
+	maxContextChars: MAX_CONTEXT_CHARS,
+	maxMessageChars: MAX_MESSAGE_CHARS,
+	maxReportChars: MAX_REPORT_CHARS,
 };
 
 export interface LLMConfigurationViewModel {
@@ -143,8 +168,7 @@ export interface LLMConfigurationViewModel {
 	protocolOptions: ChoiceOption<WireApiType>[];
 	modelOptions: ChoiceOption[];
 }
-
-const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_LLM_TIMEOUT_MS = 60_000;
 const DEFAULT_PROVIDER_ID = 'anthropic';
 export const DEFAULT_PROVIDER_CONFIG_ID = 'codewiz-primary-provider';
 
@@ -359,7 +383,7 @@ export const DEFAULT_LLM_SETTINGS: LLMSettings = {
 	apiKey: '',
 	useCustomBaseUrl: false,
 	baseUrl: getProviderPreset(DEFAULT_PROVIDER_ID).defaultBaseUrl,
-	timeoutMs: DEFAULT_TIMEOUT_MS,
+	timeoutMs: DEFAULT_LLM_TIMEOUT_MS,
 	enableFallback: false,
 	terminalSettings: DEFAULT_TERMINAL_SETTINGS,
 	codewizSettings: DEFAULT_CODEWIZ_SETTINGS,
@@ -410,7 +434,7 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		apiKey: input.apiKey ?? '',
 		useCustomBaseUrl,
 		baseUrl,
-		timeoutMs: input.timeoutMs && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_TIMEOUT_MS,
+		timeoutMs: input.timeoutMs && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_LLM_TIMEOUT_MS,
 		enableFallback: input.enableFallback ?? DEFAULT_LLM_SETTINGS.enableFallback,
 		terminalSettings: {
 			allow: [...terminalSettings.allow],
@@ -432,8 +456,56 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		codewizSettings: {
 			...DEFAULT_CODEWIZ_SETTINGS,
 			...(input.codewizSettings ?? {}),
+			subAgentMaxSteps: normalizeInteger(
+				input.codewizSettings?.subAgentMaxSteps,
+				DEFAULT_CODEWIZ_SETTINGS.subAgentMaxSteps,
+				1,
+				32,
+			),
+			defaultTimeoutMs: normalizeInteger(
+				input.codewizSettings?.defaultTimeoutMs,
+				DEFAULT_CODEWIZ_SETTINGS.defaultTimeoutMs,
+				30_000,
+				3_600_000,
+			),
+			maxOutputChars: normalizeInteger(
+				input.codewizSettings?.maxOutputChars,
+				DEFAULT_CODEWIZ_SETTINGS.maxOutputChars,
+				1,
+				MAX_OUTPUT_CHARS,
+			),
+			maxContextChars: normalizeInteger(
+				input.codewizSettings?.maxContextChars,
+				DEFAULT_CODEWIZ_SETTINGS.maxContextChars,
+				1,
+				MAX_CONTEXT_CHARS,
+			),
+			maxMessageChars: normalizeInteger(
+				input.codewizSettings?.maxMessageChars,
+				DEFAULT_CODEWIZ_SETTINGS.maxMessageChars,
+				1,
+				MAX_MESSAGE_CHARS,
+			),
+			maxReportChars: normalizeInteger(
+				input.codewizSettings?.maxReportChars,
+				DEFAULT_CODEWIZ_SETTINGS.maxReportChars,
+				1,
+				MAX_REPORT_CHARS,
+			),
 		},
 	};
+}
+
+function normalizeInteger(
+	value: number | undefined,
+	fallback: number,
+	min: number,
+	max: number,
+): number {
+	if (!Number.isFinite(value)) {
+		return fallback;
+	}
+	return Math.min(max, Math.max(min, Math.trunc(value as number)));
 }
 
 export function buildLLMConfigurationViewModel(

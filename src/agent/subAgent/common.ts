@@ -2,8 +2,24 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { MAX_CONTEXT_CHARS, MAX_MESSAGE_CHARS, MAX_REPORT_CHARS } from './constant.js';
+import {
+	MAX_CONTEXT_CHARS,
+	MAX_MESSAGE_CHARS,
+	MAX_REPORT_CHARS,
+} from '../../integrations/constant.js';
 import type { SubAgentRunRequest, SubAgentSharedContext } from './types.js';
+
+export type SubAgentTextLimits = {
+	maxContextChars: number;
+	maxMessageChars: number;
+	maxReportChars: number;
+};
+
+const DEFAULT_TEXT_LIMITS: SubAgentTextLimits = {
+	maxContextChars: MAX_CONTEXT_CHARS,
+	maxMessageChars: MAX_MESSAGE_CHARS,
+	maxReportChars: MAX_REPORT_CHARS,
+};
 
 /**
  * 创建报告文件路径
@@ -21,12 +37,16 @@ export async function createReportFilePath(): Promise<string> {
  * @returns 子代理提示
  * @description 构建子代理提示，用于委托任务给本地子代理。
  */
-export function buildSubAgentPrompt(request: SubAgentRunRequest): string {
+export function buildSubAgentPrompt(
+	request: SubAgentRunRequest,
+	limits: SubAgentTextLimits = DEFAULT_TEXT_LIMITS,
+): string {
 	const { task, focusFiles, sharedContext } = request;
 	const parts = [
 		'You are a local sub-agent called by codeWiz.',
-		'Write a concise final report for the parent codeWiz agent. Only the final report will be returned upstream; intermediate conversation and tool logs must not be included.',
-		'The report should include findings, evidence, decisions, and suggested next steps when relevant.',
+		'Your final response must satisfy the structured SubAgentResult contract supplied by the caller.',
+		'Do not return Markdown or free-form prose as the final response.',
+		'Keep the result concise and include verifiable evidence references when available.',
 		'Do not assume access to secrets. Do not include API keys or hidden credentials in the output.',
 		'',
 		'## Delegated Task',
@@ -37,7 +57,7 @@ export function buildSubAgentPrompt(request: SubAgentRunRequest): string {
 		parts.push('', '## Focus Files', ...focusFiles.map((file) => `- ${path.normalize(file)}`));
 	}
 
-	appendSharedContext(parts, sharedContext);
+	appendSharedContext(parts, sharedContext, limits);
 	return parts.join('\n');
 }
 
@@ -47,9 +67,12 @@ export function buildSubAgentPrompt(request: SubAgentRunRequest): string {
  * @returns 报告文件内容
  * @description 读取报告文件内容，确保不超过最大字符数。
  */
-export async function readReport(file: string): Promise<string> {
+export async function readReport(
+	file: string,
+	maxReportChars: number = MAX_REPORT_CHARS,
+): Promise<string> {
 	try {
-		return truncate((await fs.readFile(file, 'utf8')).trim(), MAX_REPORT_CHARS);
+		return truncate((await fs.readFile(file, 'utf8')).trim(), maxReportChars);
 	} catch {
 		return '';
 	}
@@ -96,7 +119,11 @@ export function buildSubAgentEnv(): NodeJS.ProcessEnv {
  * @param sharedContext 子代理共享上下文
  * @description 追加子代理共享上下文到子代理提示中，用于委托任务给本地子代理。
  */
-function appendSharedContext(parts: string[], sharedContext: SubAgentSharedContext): void {
+function appendSharedContext(
+	parts: string[],
+	sharedContext: SubAgentSharedContext,
+	limits: SubAgentTextLimits,
+): void {
 	if (sharedContext.workspaceRoot) {
 		parts.push('', '## Workspace Root', sharedContext.workspaceRoot);
 	}
@@ -110,14 +137,14 @@ function appendSharedContext(parts: string[], sharedContext: SubAgentSharedConte
 			`File: ${editor.fileName}`,
 			`Language: ${editor.language}`,
 			'Content:',
-			truncate(editor.content, MAX_CONTEXT_CHARS),
+			truncate(editor.content, limits.maxContextChars),
 		);
 	}
 
 	if (sharedContext.recentMessages?.length) {
 		parts.push('', '## Recent codeWiz Conversation');
 		for (const message of sharedContext.recentMessages) {
-			parts.push(`[${message.role}] ${truncate(message.content, MAX_MESSAGE_CHARS)}`);
+			parts.push(`[${message.role}] ${truncate(message.content, limits.maxMessageChars)}`);
 		}
 	}
 }

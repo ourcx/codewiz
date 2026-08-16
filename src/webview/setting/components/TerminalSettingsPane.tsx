@@ -69,24 +69,6 @@ export function TerminalSettingsPane({ settings, onChange }: TerminalSettingsPan
 							/>
 							<span className={styles.fieldHint}>限制实时终端输出和回传给模型的最大行数。</span>
 						</label>
-						<label className={styles.formField}>
-							<span className={styles.fieldLabel}>子代理超时（秒）</span>
-							<TextInput
-								type="number"
-								min={30}
-								max={3600}
-								value={settings.subAgentTimeoutSeconds}
-								onChange={(value) => {
-									onChange({
-										...settings,
-										subAgentTimeoutSeconds: Number(value) || 600,
-									});
-								}}
-							/>
-							<span className={styles.fieldHint}>
-								控制 sub_agent 最长运行时间。sub_agent 通常比普通终端命令更久。
-							</span>
-						</label>
 					</div>
 				</section>
 				<section className={styles.terminalSettingItem} aria-labelledby="terminal-allow-title">

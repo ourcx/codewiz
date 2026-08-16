@@ -5,6 +5,7 @@ import { TextInput } from '../../components/TextInput';
 import styles from '../style.module.css';
 import { type ApiSettingsPaneProps, CUSTOM_MODEL_OPTION_VALUE } from '../types';
 import { SidebarIcon } from './TabButton';
+import { FormField } from '../../home/components/FormField';
 
 export function ApiSettingsPane({ viewModel, settings, onChange }: ApiSettingsPaneProps) {
 	const [useCustomModel, setUseCustomModel] = React.useState(false);
@@ -192,21 +193,5 @@ export function ApiSettingsPane({ viewModel, settings, onChange }: ApiSettingsPa
 				</p>
 			) : null}
 		</div>
-	);
-}
-
-type FormFieldProps = {
-	label: string;
-	description?: string;
-	children: React.ReactNode;
-};
-
-function FormField({ label, description, children }: FormFieldProps) {
-	return (
-		<label className={styles.formField}>
-			<span className={styles.fieldLabel}>{label}</span>
-			{children}
-			{description ? <span className={styles.fieldHint}>{description}</span> : null}
-		</label>
 	);
 }
