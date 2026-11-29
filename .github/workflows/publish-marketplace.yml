@@ -108,4 +108,4 @@ jobs:
             echo 'Expected exactly one VSIX artifact.' >&2
             exit 1
           fi
-          npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce publish --oidc --packagePath "${packages[0]}"
+          npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce publish --oidc --skip-duplicate --packagePath "${packages[0]}"
