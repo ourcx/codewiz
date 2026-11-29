@@ -1,6 +1,8 @@
 name: Release to VS Code Marketplace
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -10,13 +12,51 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: vscode-marketplace-release
-  cancel-in-progress: false
-
 jobs:
-  package:
+  version:
     if: github.repository == 'ourcx/codewiz' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      bumped: ${{ steps.compare.outputs.bumped }}
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'push'
+        id: compare
+        name: Check version against the previous main HEAD
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        shell: bash
+        run: |
+          git show "$BEFORE_SHA:package.json" > "$RUNNER_TEMP/codewiz-previous-package.json"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const previous = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/codewiz-previous-package.json', 'utf8')).version;
+          const current = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+          const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          if (![previous, current].every(version => typeof version === 'string' && stable.test(version))) {
+            throw new Error('Marketplace releases must use an x.y.z version.');
+          }
+          const before = previous.split('.').map(Number);
+          const after = current.split('.').map(Number);
+          const firstDifference = after.findIndex((value, index) => value !== before[index]);
+          if (firstDifference !== -1 && after[firstDifference] < before[firstDifference]) {
+            throw new Error(`Marketplace version decreased from ${previous} to ${current}.`);
+          }
+          const bumped = firstDifference !== -1;
+          console.log(`Marketplace version ${previous} → ${current}. Automatic release: ${bumped}.`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `bumped=${bumped}\n`);
+          NODE
+
+  package:
+    needs: version
+    if: github.event_name == 'workflow_dispatch' || needs.version.outputs.bumped == 'true'
     runs-on: macos-15
     timeout-minutes: 20
     permissions:
@@ -40,8 +80,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: inputs.publish
+    if: github.event_name == 'push' || inputs.publish
     needs: package
+    concurrency:
+      group: vscode-marketplace-release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: marketplace

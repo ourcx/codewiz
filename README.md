@@ -48,7 +48,9 @@ pnpm run test:select
 
 ## 发版
 
-在 GitHub 的 **Actions → Release to VS Code Marketplace → Run workflow** 运行 `main`。默认只测试和打包，从运行记录下载 `codewiz-darwin-arm64`。正式发版时，先在 `package.json` 提升版本号、更新 `CHANGELOG.md` 并将改动合入 `main`，再勾选 `publish`。Marketplace 的扩展 ID 为 `ourcx.codewiz-agent-workbench`。
+在 `package.json` 提升版本号、更新 `CHANGELOG.md`，推送或合并到 `main` 后，GitHub Actions 会自动测试、打包并发布到 Marketplace。版本号相同的提交会跳过发版。Marketplace 的扩展 ID 为 `ourcx.codewiz-agent-workbench`。
+
+也可以在 **Actions → Release to VS Code Marketplace → Run workflow** 手动运行 `main`。默认只测试和打包，可从运行记录下载 `codewiz-darwin-arm64`。如果某个新版本发布失败，可以勾选 `publish` 重试。
 
 首次启用自动发布时，在 [Marketplace Trusted Publishing](https://marketplace.visualstudio.com/manage/publishers/ourcx) 为 GitHub 仓库 `ourcx/codewiz` 添加策略，Workflow 填 `publish-marketplace.yml`，Environment 填 `marketplace`。发布任务使用 GitHub OIDC 获取短期凭据。
 
