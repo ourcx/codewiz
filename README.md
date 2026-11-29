@@ -1,17 +1,13 @@
-# codeWiz
+# CodeWiz Agent Workbench
 
-> 面向研发场景的 AI Coding 工具，以 VS Code 插件侧边栏的形式提供服务。
+在 VS Code 侧栏发起对话或安排任务，在编辑器区域的工作台查看进度、改动、验证结果和上下文。
 
-## 产品能力
+- 支持 Codex、Gemini 和 TraeX 单独工作，也支持平等讨论和指定主代理。
+- 工作台可以查看任务产物、管理上下文、保存可复用的方法，并查看本机 Agent 能力和配置状态。
+- Codex 和 TraeX 使用本机 CLI，需要先安装并完成登录。Gemini 通过 API 调用，在 CodeWiz 设置里配置密钥。
+- 模型请求会发送到对应服务。API 密钥使用 VS Code Secret Storage 保存，诊断事件保存在本机。
 
-在 VS Code 中打开 CodeWiz 侧边栏，将选中代码或当前文件发送给 CodeWiz 作为上下文，通过对话完成以下工作：
-
-- **代码理解**：解释代码逻辑、梳理调用链路、分析模块结构
-- **代码评审**：基于上下文进行本地代码审查，发现潜在问题
-- **变更总结**：对代码变更生成结构化的总结说明
-- **任务拆解**：将复杂需求拆解为可执行的开发任务
-
-侧边栏提供 Agent / Subagent 模式选择、模型选择入口，以及高频快捷操作（如创建 MR、本地 CR 代码、创建泳道）。
+Marketplace 版目前支持 macOS Apple Silicon，需要 VS Code 1.103 或更新版本。
 
 ## 技术栈
 
@@ -49,3 +45,11 @@ pnpm run test:select
 - `pnpm run check`：面向日常开发，只校验类型和 ESLint
 - `pnpm run check:full`：额外执行 `prettier --check`，适合准备统一全仓格式时使用
 - `pnpm run test:select`：在终端交互式选择要运行的 `vitest` 测试文件
+
+## 发版
+
+在 GitHub 的 **Actions → Release to VS Code Marketplace → Run workflow** 运行 `main`。默认只测试和打包，从运行记录下载 `codewiz-darwin-arm64`。正式发版时，先在 `package.json` 提升版本号、更新 `CHANGELOG.md` 并将改动合入 `main`，再勾选 `publish`。Marketplace 的扩展 ID 为 `ourcx.codewiz-agent-workbench`。
+
+首次启用自动发布时，在 [Marketplace Trusted Publishing](https://marketplace.visualstudio.com/manage/publishers/ourcx) 为 GitHub 仓库 `ourcx/codewiz` 添加策略，Workflow 填 `publish-marketplace.yml`，Environment 填 `marketplace`。发布任务使用 GitHub OIDC 获取短期凭据。
+
+本机打包可在 Apple Silicon macOS 上运行 `pnpm run package:vsix`，VSIX 输出到 `dist/`。

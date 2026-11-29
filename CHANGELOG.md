@@ -1,9 +1,7 @@
-# Change Log
+# 变更记录
 
-All notable changes to the "codewiz" extension will be documented in this file.
+## 0.0.1
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
-
-## [Unreleased]
-
-- Initial release
+- 支持 Codex、Gemini 和 TraeX 协作。
+- 在工作台查看任务进度、产物、上下文和本机 Agent 能力。
+- 首发支持 macOS Apple Silicon。

@@ -1,0 +1,68 @@
+name: Release to VS Code Marketplace
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the VSIX to Marketplace
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: vscode-marketplace-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'ourcx/codewiz' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.10.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run
+      - run: pnpm run package:vsix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codewiz-darwin-arm64
+          path: dist/*.vsix
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: marketplace
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codewiz-darwin-arm64
+          path: release
+      - name: Publish the tested package
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(release/*.vsix)
+          if (( ${#packages[@]} != 1 )); then
+            echo 'Expected exactly one VSIX artifact.' >&2
+            exit 1
+          fi
+          npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce publish --oidc --packagePath "${packages[0]}"
