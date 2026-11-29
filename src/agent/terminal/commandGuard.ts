@@ -18,13 +18,17 @@ const ALLOW = [
 ] as const;
 
 const DENY_RULES: Array<[RegExp, string]> = [
-	[/\brm\s+-rf\s+\//, 'rm-root'],
+	[/\brm\s+-rf\s+\//i, 'rm-root'],
 	[/:\(\)\s*\{/, 'fork-bomb'],
-	[/\bcurl\b.*\|\s*sh/, 'curl-pipe-shell'],
-	[/\bwget\b.*\|\s*sh/, 'wget-pipe-shell'],
-	[/\bsudo\b/, 'sudo'],
+	[/\bcurl\b.*\|\s*(?:ba|z)?sh\b/i, 'curl-pipe-shell'],
+	[/\bwget\b.*\|\s*(?:ba|z)?sh\b/i, 'wget-pipe-shell'],
+	[/\bsudo\b/i, 'sudo'],
 	[/>\s*\/dev\//, 'dev-redirection'],
-	[/\bgit\s+push\s+--force\b/, 'git-force-push'],
+	[/\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|-f)(?:\s|$)/i, 'git-force-push'],
+	[/\bgit\s+reset\b[^\n]*--hard(?:\s|$)/i, 'git-hard-reset'],
+	[/\bgit\s+clean\b[^\n]*(?:-[a-z]*f[a-z]*|--force)(?:\s|$)/i, 'git-clean'],
+	[/\bgit\s+(?:filter-branch|filter-repo|rebase)\b/i, 'git-history-rewrite'],
+	[/\bgit\s+branch\b[^\n]*(?:-D|--delete)(?:\s|$)/i, 'git-delete'],
 ];
 
 // 终端工具是高风险能力：模型只负责“提出命令”，是否允许执行必须由本地规则决定。
@@ -32,7 +36,18 @@ const DENY_RULES: Array<[RegExp, string]> = [
 // - 只允许常见研发命令作为入口；
 // - 命中明显危险模式时直接拒绝；
 // - 对有写入、发布或全局安装倾向的命令要求额外人工确认。
-const NEED_APPROVAL = [/\brm\b/, /\bgit\s+push\b/, /\bnpm\s+publish\b/, /--global\b/, /\s-g(\s|$)/];
+const NEED_APPROVAL = [
+	/\brm\b/i,
+	/\bgit\s+push\b/i,
+	/\bnpm\s+publish\b/i,
+	/--global\b/i,
+	/\s-g(\s|$)/,
+	/[?*]/,
+	/(?:^|[^<])>{1,2}(?!>)/,
+	// 白名单只识别首个可执行文件。`;`、`&&`、`||`、管道可以在白名单命令后追加第二条命令，
+	// 因此即使第一段看起来安全，也必须让用户看到完整字符串并再次确认。
+	/[;&|]/,
+];
 
 export interface Verdict {
 	blocked: boolean;
@@ -106,10 +121,24 @@ export function checkCommand(
 	if (!normalized.command) {
 		return { blocked: true, needApproval: false, reason: 'empty command' };
 	}
+	// 命令替换和换行可以把工具输出或第二行文本重新解释成 Shell 程序，
+	// 很难靠首词 allowlist 准确审计，因此不进入审批流程，直接拒绝。
+	if (/[\r\n`]|\$\(/.test(normalized.command)) {
+		return {
+			blocked: true,
+			needApproval: false,
+			reason: 'unsupported shell expansion',
+		};
+	}
 
 	// 1. workspace 沙箱：禁止 cwd 逃出当前工作区。
 	// path.relative 比 startsWith 更可靠，能避免 /repo 和 /repo2 这类前缀误判。
-	if (relativeCwd.startsWith('..') || path.isAbsolute(relativeCwd)) {
+	if (
+		settings?.permissionMode !== 'full-access' &&
+		(relativeCwd === '..' ||
+			relativeCwd.startsWith('..' + path.sep) ||
+			path.isAbsolute(relativeCwd))
+	) {
 		return { blocked: true, needApproval: false, reason: 'cwd escapes workspace' };
 	}
 
@@ -121,11 +150,17 @@ export function checkCommand(
 	if (matchesCustomDenyCommand(normalized.command, settings?.customDenyCommand)) {
 		return { blocked: true, needApproval: false, reason: 'hit custom denylist' };
 	}
+	if (isGitDeleteCommand(normalized.command) && enabledDeny.includes('git-delete')) {
+		return { blocked: true, needApproval: false, reason: 'hit denylist' };
+	}
 
-	// 3. 白名单：非白名单命令默认拦截，后续如果要扩能力再显式加入。
+	// 完全访问保留配置的拦截规则，受限模式的陌生命令进入审批。
+	if (settings?.permissionMode === 'full-access') return { blocked: false, needApproval: false };
 	const enabledAllow = settings?.allow ?? DEFAULT_TERMINAL_SETTINGS.allow;
 	if (!ALLOW.some(([re, key]) => enabledAllow.includes(key) && re.test(normalized.command))) {
-		return { blocked: true, needApproval: false, reason: 'not in allowlist' };
+		return settings?.permissionMode
+			? { blocked: false, needApproval: true, reason: 'unlisted command' }
+			: { blocked: true, needApproval: false, reason: 'not in allowlist' };
 	}
 
 	// 4. 需人工审批命令：这些命令不一定危险，但可能改远端、删文件或污染全局环境。
@@ -134,6 +169,19 @@ export function checkCommand(
 	}
 
 	return { blocked: false, needApproval: false };
+}
+
+export function terminalToolNeedsApproval(
+	args: Record<string, unknown>,
+	root: string,
+	settings: TerminalSettings,
+): boolean {
+	const command = typeof args.command === 'string' ? args.command.trim() : '';
+	const cwd = typeof args.cwd === 'string' ? args.cwd.trim() || '.' : '.';
+	const verdict = checkCommand(command, cwd, root, settings);
+	if (verdict.blocked || settings.permissionMode === 'full-access') return false;
+	if (verdict.needApproval) return true;
+	return !isReadOnlyWorkspaceCommand(command, cwd, root);
 }
 
 function isInside(candidate: string, root: string): boolean {
@@ -190,4 +238,31 @@ function normalizeCommandContext(
 		command: nextCommand.trim(),
 		cwd: nextCwd,
 	};
+}
+/**
+ * 检查命令是否为 Git 删除命令
+ * @param command 命令字符串
+ * @returns 是否为 Git 删除命令
+ */
+function isGitDeleteCommand(command: string): boolean {
+	const tokens = command.trim().split(/\s+/);
+	if (tokens[0] !== 'git') {
+		return false;
+	}
+	const subcommandIndex = tokens.findIndex((token, index) => index > 0 && !token.startsWith('-'));
+	if (subcommandIndex < 0) {
+		return false;
+	}
+	const subcommand = tokens[subcommandIndex];
+	const args = tokens.slice(subcommandIndex + 1);
+	if (subcommand === 'branch') {
+		return args.some((token) => token === '-D' || token === '--delete');
+	}
+	if (subcommand !== 'push') {
+		return false;
+	}
+	return (
+		args.some((token) => token === '--delete' || token === '-d') ||
+		args.some((token) => /^:[^:]+$/.test(token))
+	);
 }

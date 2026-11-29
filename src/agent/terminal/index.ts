@@ -40,7 +40,8 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 		sideEffect: 'destructive',
 		approval: 'always',
 		handler: async ({ command, cwd }, ctx) => {
-			const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+			const root =
+				ctx.workspace?.root ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
 			const safeCommand = typeof command === 'string' ? command.trim() : '';
 			const resolvedCwd = typeof cwd === 'string' && cwd.trim() ? cwd.trim() : '.';
 			const executionCwd = path.isAbsolute(resolvedCwd)
@@ -48,7 +49,9 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 				: path.resolve(root, resolvedCwd);
 
 			// 先走本地命令守卫：模型无法绕过 allowlist / denylist。
-			const terminalSettings = getTerminalSettings ? await getTerminalSettings() : undefined;
+			// 审批和执行共用宿主本轮保存的规则，设置页的编辑从下一轮生效。
+			const reviewedPolicy = ctx.metadata?.terminalPolicySnapshot as TerminalSettings | undefined;
+			const terminalSettings = reviewedPolicy ?? (await getTerminalSettings?.());
 			const readOnlyViolation =
 				ctx.metadata?.permissionMode === 'plan' &&
 				!isReadOnlyWorkspaceCommand(safeCommand, resolvedCwd, root);
@@ -71,9 +74,8 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 				};
 			}
 
-			// 守卫判定“需要人工审批”的命令，再额外弹一层 VS Code modal。
-			// 这和 agent loop 的统一审批不冲突：前者是产品级安全兜底，后者是通用工具审批入口。
-			if (verdict.needApproval) {
+			// 主对话和 Gemini 任务已通过统一审批，其它调用入口保留这里的确认。
+			if (verdict.needApproval && !reviewedPolicy) {
 				const ok = await vscode.window.showWarningMessage(
 					`AI 请求执行终端命令：${safeCommand}`,
 					{ modal: true },
@@ -90,6 +92,10 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 			}
 
 			const startedAt = Date.now();
+			// 命令守卫只判断“是否允许尝试执行”，真正的资源边界由 terminalExecutor
+			// 在 spawn 前施加到整个进程树。两层不能互相替代：
+			// - 守卫负责可解释的黑白名单和用户确认；
+			// - OS 沙箱负责阻止脚本、别名或子进程绕过字符串规则后写到工作区外。
 			const result = await run(safeCommand, {
 				cwd: executionCwd,
 				timeoutMs: terminalSettings?.shellIntegrationTimeoutSeconds
@@ -97,6 +103,14 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 					: 4_000,
 				maxBytes: 2 * 1024 * 1024,
 				maxLines: terminalSettings?.outputLimitLines ?? 500,
+				sandbox: {
+					// 旧配置缺少 sandboxEnabled 时默认启用，安全升级不能要求用户重新保存设置。
+					enabled: terminalSettings?.sandboxEnabled ?? true,
+					requireIsolation: Boolean(terminalSettings?.permissionMode),
+					workspaceRoot: root,
+					// 默认 deny；安装依赖等确需联网的任务由用户在设置中显式放开。
+					networkAccess: terminalSettings?.sandboxNetworkAccess ?? 'deny',
+				},
 				signal: ctx.signal,
 				onChunk: (chunk) => {
 					// 不再额外开独立 TerminalPanel，统一复用侧边栏 ToolPanel 的 liveOutput。
@@ -110,6 +124,8 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 				timedOut: result.timedOut,
 				truncated: result.truncated,
 				outputChars: result.stdout.length,
+				sandboxBackend: result.sandboxBackend,
+				sandboxWarning: result.sandboxWarning,
 			});
 
 			return {
@@ -117,6 +133,7 @@ export function makeTerminalTool(getTerminalSettings?: () => Promise<TerminalSet
 				command: safeCommand,
 				cwd: executionCwd,
 				...result,
+				warning: result.sandboxWarning,
 			};
 		},
 	});

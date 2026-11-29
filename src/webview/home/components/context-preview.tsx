@@ -1,43 +1,35 @@
-import type { SidebarMessage } from '../../types';
+import type { SidebarContextMessage } from '../../../shared/webview';
+import { Button } from '../../components/Button';
 import styles from '../style.module.css';
 
 type ContextPreviewProps = {
-	message: SidebarMessage | null;
+	message: SidebarContextMessage;
+	onRemove: () => void;
 };
 
-function baseName(fileName: string) {
-	const parts = fileName.split(/[\\/]/);
-	return parts[parts.length - 1] || fileName;
-}
-
-function summarize(content: string) {
-	const normalized = content.trim().replace(/\s+/g, ' ');
-	if (!normalized) {
-		return '内容为空，后续可以补充成更细的上下文摘要逻辑。';
-	}
-
-	return normalized.length > 140 ? `${normalized.slice(0, 140)}...` : normalized;
-}
-
-export function ContextPreview({ message }: ContextPreviewProps) {
+export function ContextPreview({ message, onRemove }: ContextPreviewProps) {
+	const fileName = message.fileName.split(/[\\/]/).at(-1) || message.fileName;
+	const previewLimit = 800;
 	return (
-		<section className={styles.contextSection} aria-labelledby="history-preview-title">
-			<div className={styles.contextCard}>
-				{message ? (
-					<>
-						<div className={styles.contextMeta}>
-							<span className={styles.contextBadge}>{message.title}</span>
-							<span className={styles.contextMetaText}>{baseName(message.fileName)}</span>
-							<span className={styles.contextMetaText}>{message.language}</span>
-						</div>
-						<p className={styles.contextSummary}>{summarize(message.content)}</p>
-					</>
-				) : (
-					<p className={styles.contextEmpty}>
-						当前还没有历史记录。后续这里可以展示最近会话、执行过的任务和常用入口。
-					</p>
-				)}
-			</div>
-		</section>
+		<div className={styles.composerContext}>
+			<details>
+				<summary title={message.fileName}>
+					<span>{message.title}</span>
+					<strong>{fileName}</strong>
+				</summary>
+				<pre>
+					{message.content.slice(0, previewLimit)}
+					{message.content.length > previewLimit ? '…' : ''}
+				</pre>
+			</details>
+			<Button
+				className={styles.contextRemoveButton}
+				onClick={onRemove}
+				aria-label="移除上下文"
+				title="移除上下文"
+			>
+				×
+			</Button>
+		</div>
 	);
 }

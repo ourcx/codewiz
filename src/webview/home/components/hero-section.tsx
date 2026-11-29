@@ -9,8 +9,9 @@ export function HeroSection() {
 			</div>
 			<div className={styles.heroTextBlock}>
 				<h1 id="home-hero-title" className={styles.heroTitle}>
-					我能为你做什么
+					CodeWiz
 				</h1>
+				<p>讨论代码，安排执行。</p>
 			</div>
 		</section>
 	);

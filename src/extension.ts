@@ -1,5 +1,19 @@
+import {
+	discussionNotes,
+	planPeerRound,
+	runPeerDiscussion,
+	type PeerExchange,
+} from './agent/peer-round.js';
+import {
+	EXECUTION_PERMISSION_OPTIONS,
+	isExecutionPermissionMode,
+	resolveExecutionPermissionMode,
+} from './shared/execution-permissions.js';
+import { terminalToolNeedsApproval } from './agent/terminal/commandGuard.js';
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import * as path from 'node:path';
 
 import {
 	buildLLMConfigurationViewModel,
@@ -12,20 +26,31 @@ import {
 import { createLLMClient } from './integrations/llm/index.js';
 import { PRODUCT_INFORMATION } from './integrations/prompt/PRODUCT_INFORMATION.js';
 import {
+	CodexTaskExecutor,
 	makeBuiltinEchoTool,
 	makeSubAgentTool,
+	makeTaskControlTools,
 	makeTerminalTool,
 	MainAiSubAgentProvider,
 	runAgent,
+	type RunAgentOptions,
+	TaskManager,
 	TraeCliSubAgentProvider,
 	ToolRegistry,
+	WorkspaceFileSandbox,
 } from './agent/index.js';
-import type { AgentTool, SubAgentSharedContext } from './agent/index.js';
+import type {
+	AgentTool,
+	SubAgentSharedContext,
+	TaskContextRef,
+	TaskRecord,
+} from './agent/index.js';
 import type { LLMMessage } from './chat/basics/message.js';
 import type {
 	ChatMessageState,
+	EditorContextEntry,
 	ExtensionToWebviewMessage,
-	SidebarContextMessage,
+	TaskCardState,
 	ToolApprovalRequestState,
 	ToolExecutionState,
 	ToolResultView,
@@ -37,6 +62,32 @@ import { TONE_AND_FORMATTING } from './integrations/prompt/TONE_AND_FORMATTING.j
 import { FluxHookReporter } from './integrations/flux/hooks.js';
 import { initTelemetry, log, telemetry, textMeta } from './integrations/telemetry/index.js';
 import { LLMError } from './chat/index.js';
+import { TaskServiceClient, type SidebarTaskService } from './agent/tasks/serviceClient.js';
+import { loadNativeModels } from './agent/executors/codex/models.js';
+import { runCodexConversation } from './agent/executors/codex/conversation.js';
+import { GeminiTaskExecutor } from './agent/executors/gemini.js';
+import { TraexTaskExecutor } from './agent/executors/traex.js';
+import {
+	TASK_BACKEND_LABEL,
+	isTaskBackend,
+	normalizeChatParticipants,
+	resolveDiscussionRounds,
+	type AgentDefaults,
+	type AgentModelCatalogs,
+	type ChatAssistant,
+	type ExecutionRoute,
+	type TaskBackend,
+} from './shared/agent-routing.js';
+import { readAgentInventory } from './workbench/agent-inventory.js';
+import { CodeWizWorkbench } from './workbench/panel.js';
+import { openTaskDiffDocument } from './agent/tasks/vscodeArtifacts.js';
+import {
+	EditorContextStore,
+	MAX_EDITOR_CONTEXT_CHARS,
+	MAX_CHAT_CONTEXT_CHARS,
+} from './shared/editor-context.js';
+import type { DiscussionContextSnapshot, WorkbenchSnapshot } from './shared/workbench.js';
+import { WorkspaceCheckpointManager } from './agent/checkpoint/workspaceCheckpoint.js';
 
 /** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
 const LLM_SETTINGS_STORAGE_KEY = 'codeWiz.llmSettings';
@@ -47,6 +98,8 @@ const LLM_API_KEY_SECRET_KEY = 'codeWiz.llmApiKey';
 /** codewiz 的基本设置 */
 const CODEWIZ_SETTINGS_STORAGE_KEY = 'codeWiz.settings';
 
+const GEMINI_SETTINGS_STORAGE_KEY = 'codeWiz.geminiSettings';
+const GEMINI_API_KEY_SECRET_KEY = 'codeWiz.geminiApiKey';
 type StoredLLMSettings = Omit<LLMSettings, 'apiKey'>;
 
 // 这个 Provider 负责管理侧边栏 Webview 的整个生命周期，
@@ -66,18 +119,56 @@ type StoredLLMSettings = Omit<LLMSettings, 'apiKey'>;
 // - 前端页面不需要知道 VS Code 存储细节
 // - 配置读取、保存、页面切换都只有一个可信入口
 // - 后面要加埋点、日志、权限控制时可以集中在扩展侧做
+type ChatSendMessage = Extract<WebviewToExtensionMessage, { type: 'chat/send' }>;
+
+type PeerTurn = {
+	controller: AbortController;
+	contexts: EditorContextEntry[];
+	exchange: PeerExchange;
+	leadExecutors?: TaskBackend[];
+	leadModels?: AgentDefaults['models'];
+	history: readonly LLMMessage[];
+	prompt: string;
+	userMessageId: string;
+};
+
+function peerLabel(agent: ChatAssistant): string {
+	return isTaskBackend(agent) ? TASK_BACKEND_LABEL[agent] : '已配置接口';
+}
+
 class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = 'codeWiz.sidebar';
 	private view?: vscode.WebviewView;
+	private readonly workbench: CodeWizWorkbench;
+	private readonly editorContext = new EditorContextStore();
+	private offeredWorkbench = false;
+	private readonly composerDrafts: Array<{ id: string; text: string }> = [];
 	private readonly statusBarItem: vscode.StatusBarItem;
-	// 缓存最近一次上下文消息，这样页面切换或重新渲染后仍能恢复展示。
-	private latestContextMessage: SidebarContextMessage | null = null;
+	private turnContexts: EditorContextEntry[] | undefined;
 	// 扩展侧维护当前页面路由，webview 刷新后可以重新恢复到正确页面。
 	private activePage: WebviewPage = 'home';
 	// 聊天记录和生成状态也放在扩展侧，避免 webview 刷新后丢失当前会话。
 	private chatMessages: ChatMessageState[] = [];
+	// 保存完整的 LLM 跨轮轨迹（含 assistant.toolCalls 与 role:'tool'），解决跨轮工具失忆问题。
+	private conversationHistory: LLMMessage[] = [];
+	private readonly conversationId = crypto.randomUUID();
+	private lastAssistant?: ChatAssistant;
+	private lastAssistantModel?: string;
+	private nativeModels: AgentModelCatalogs = {};
+	private modelLoad?: Promise<void>;
+	private modelsLoadedAt = 0;
+	private activeUserMessageId = '';
 	private isStreaming = false;
+	private chatPreparing = false;
+	private peerRound?: { controller: AbortController; continuous: boolean; conclude: boolean };
+	private peerRoundIndex = 0;
+	private discussionContext?: DiscussionContextSnapshot;
+	private get chatBusy() {
+		return this.chatPreparing || this.isStreaming || Boolean(this.peerRound);
+	}
 	private activeChatAbortController?: AbortController;
+	private postStateTimer?: ReturnType<typeof setTimeout>;
+	private postStateVersion = 0;
 	// ToolRegistry 存放 agent 可调用的内部工具；LLM 只能看到 schema，handler 只在扩展侧执行。
 	private readonly toolRegistry = new ToolRegistry();
 	// 工具执行历史用于渲染独立工具面板，和聊天气泡分离，方便后续扩展 terminal/rag/mcp 的不同展示。
@@ -89,6 +180,14 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private readonly toolApprovalResolvers = new Map<string, (approved: boolean) => void>();
 	private readonly fluxOutput: vscode.OutputChannel;
 	private readonly fluxHooks: FluxHookReporter;
+	private readonly checkpointManager = new WorkspaceCheckpointManager();
+	private readonly taskManager: SidebarTaskService;
+	// 文件快照由 WorkspaceCheckpointManager 负责；这里保存同一轮开始前的 UI 边界。
+	// 回退成功后按计数截断消息、LLM 历史和工具时间线，使后续 LLM 请求也从恢复后的会话继续。
+	private readonly turnBoundaries = new Map<
+		string,
+		{ messageCount: number; toolExecutionCount: number; historyCount: number }
+	>();
 
 	public constructor(
 		private readonly extensionUri: vscode.Uri,
@@ -108,6 +207,97 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				this.fluxOutput.appendLine(`[${new Date().toISOString()}] ${message}`);
 			},
 		);
+		// 初始化后台执行任务管理器（Codex App Server），将任务生命周期与主对话解耦。
+		const taskStorageBase =
+			this.extensionContext.storageUri?.fsPath ?? this.extensionContext.globalStorageUri.fsPath;
+		const servicePort = Number(process.env.CODEWIZ_TASK_PORT);
+		const taskWorkspace = this.getWorkspaceCwd();
+		const remoteTasks =
+			taskWorkspace && Number.isInteger(servicePort) && servicePort > 0 && servicePort <= 65535;
+		this.taskManager = remoteTasks
+			? new TaskServiceClient(
+					servicePort,
+					process.env.CODEWIZ_TASK_TOKEN ?? '',
+					taskWorkspace,
+					() => this.schedulePostState(),
+				)
+			: new TaskManager({
+					executor: new CodexTaskExecutor({ codexBinary: process.env.CODEWIZ_CODEX_PATH }),
+					additionalExecutors: [
+						new GeminiTaskExecutor(
+							() => this.getGeminiSettings(),
+							() => {
+								const tools = new ToolRegistry();
+								for (const name of ['read_workspace_file', 'terminal_execute']) {
+									const tool = this.toolRegistry.resolve(name);
+									if (tool) {
+										tools.register(tool);
+									}
+								}
+								return tools;
+							},
+						),
+						new TraexTaskExecutor(),
+					],
+					storageDir: path.join(taskStorageBase, 'tasks'),
+					onChange: () => this.schedulePostState(),
+					onTrack: (name, props) => telemetry.track(name, props),
+				});
+		this.workbench = new CodeWizWorkbench(
+			extensionUri,
+			extensionContext.workspaceState,
+			this.editorContext,
+			this.taskManager,
+			{
+				refresh: () => this.postState(),
+				readAgentInventory: async () => {
+					const [gemini, settings] = await Promise.all([
+						this.getGeminiSettings(),
+						this.getSettings(),
+					]);
+					const inventory = await readAgentInventory(
+						this.getWorkspaceCwd() ?? this.extensionUri.fsPath,
+						{
+							model: gemini.model,
+							configured: Boolean(gemini.apiKey.trim()),
+						},
+					);
+					for (const agent of inventory.agents) {
+						const model = settings.agentDefaults?.models[agent.agent]?.trim();
+						if (model) agent.settings.unshift({ label: 'CodeWiz 默认模型', value: model });
+					}
+					return inventory;
+				},
+				respondToolApproval: (id, approved) => this.handleToolApprovalResponse(id, approved),
+				applyCapability: async ({ title, text }) => {
+					this.activePage = 'home';
+					this.composerDrafts.push({
+						id: crypto.randomUUID(),
+						text: `参考已保存的方法「${title}」：\n\n${text}`,
+					});
+					await vscode.commands.executeCommand('workbench.view.extension.codeWiz');
+					await this.postState();
+				},
+			},
+		);
+		void this.taskManager
+			.init()
+			.then(() => this.schedulePostState())
+			.catch((error) => {
+				log().warn('任务服务初始化失败', error);
+			});
+
+		// 注册面向主对话的任务调控与只读证据工具（核心编排层，不自造写工具轮子）。
+		for (const taskTool of makeTaskControlTools({
+			taskManager: this.taskManager,
+			getWorkspaceRoot: () => this.getPreferredWorkspaceRoot(),
+			getConversationId: () => this.conversationId,
+			getOriginMessageId: () => this.activeUserMessageId || crypto.randomUUID(),
+			getDefaultContextRefs: () => this.buildDefaultTaskContextRefs(),
+		})) {
+			this.toolRegistry.register(taskTool);
+		}
+
 		// 先注册一个最小 builtin 工具，用于验证 agent loop 和 tool_call 回填链路。
 		// 再注册 sub_agent / terminal 工具，让模型可以按任务类型选择委托或执行命令。
 		this.toolRegistry.register(makeBuiltinEchoTool());
@@ -119,6 +309,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				new TraeCliSubAgentProvider(
 					() => this.getSubAgentTimeoutMs(),
 					() => this.getSettings().then((settings) => settings.codewizSettings),
+					() => this.getSettings().then((settings) => settings.terminalSettings),
 				),
 				() => this.buildSubAgentSharedContext(),
 			),
@@ -159,6 +350,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// 4. 主动 postState，把当前完整状态推给前端
 		this.view = webviewView;
 		const webview = webviewView.webview;
+		webviewView.onDidDispose(() => {
+			if (this.view === webviewView) this.view = undefined;
+		});
 
 		webview.options = {
 			enableScripts: true,
@@ -172,20 +366,34 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		webview.html = this.getHtml(webview);
 		// Webview 真正挂载后，主动下发一次完整状态，避免前端需要自己拼初始数据。
 		void this.postState();
+		if (
+			!this.offeredWorkbench &&
+			vscode.window.tabGroups.all.every((group) => !group.tabs.length)
+		) {
+			this.workbench.open(undefined, true);
+		}
+		this.offeredWorkbench = true;
 	}
 
-	public postMessage(message: SidebarContextMessage) {
-		this.latestContextMessage = message;
-		// 扩展侧收到新的编辑器上下文后，直接刷新整个 webview 状态。
-		//
-		// 原理：
-		// 不直接把“单条上下文消息”裸发给前端，而是触发一次整状态刷新，
-		// 这样前端永远只依赖一份完整 state，避免“上下文更新了但配置还是旧的”这种局部不一致。
+	public openWorkbench() {
+		this.workbench.open();
+	}
+
+	public addEditorContext(document: vscode.TextDocument, selection?: vscode.Range) {
+		this.editorContext.add(document, selection);
 		void this.postState();
 	}
 
 	public dispose() {
+		this.workbench.dispose();
+		if (this.postStateTimer) {
+			clearTimeout(this.postStateTimer);
+			this.postStateTimer = undefined;
+		}
 		this.fluxHooks.endSession();
+		this.taskManager.dispose();
+		// 确保在扩展卸载时，所有检查点都被释放。
+		void this.checkpointManager.dispose();
 	}
 
 	private setStatus(status: 'ready' | 'generating' | 'approval' | 'error', detail?: string) {
@@ -232,24 +440,86 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			switch (message.type) {
 				case 'webview/ready':
 				case 'settings/request':
+					this.refreshNativeModels();
 					await this.postState();
 					return;
 				case 'navigation/change':
 					this.activePage = message.page;
+					if (message.page === 'settings') this.refreshNativeModels();
 					await this.postState();
 					return;
 				case 'settings/save':
 					await this.saveSettings(message.settings);
 					await this.postState();
 					return;
+				case 'context/add-editor':
+					await vscode.commands.executeCommand(
+						vscode.window.activeTextEditor?.selection.isEmpty !== false
+							? 'codeWiz.addCurrentFile'
+							: 'codeWiz.addSelectedCode',
+					);
+					return;
+				case 'context/remove':
+					this.editorContext.remove(message.id);
+					await this.postState();
+					return;
+				case 'context/clear':
+					this.editorContext.clear();
+					await this.postState();
+					return;
+				case 'workbench/open':
+					this.workbench.open(message.tab);
+					return;
+				case 'composer/draft-consumed':
+					if (this.composerDrafts[0]?.id === message.id) {
+						this.composerDrafts.shift();
+						if (this.composerDrafts.length) await this.postState();
+					}
+					return;
 				case 'chat/send':
-					await this.sendMessage(message);
+					await this.sendChatRequest(message);
+					return;
+				case 'chat/conclude':
+					if (this.peerRound?.continuous) {
+						this.peerRound.conclude = true;
+						await this.postState();
+					}
 					return;
 				case 'chat/stop':
 					await this.stopMessage();
 					return;
 				case 'tool/approval-response':
 					await this.handleToolApprovalResponse(message.requestId, message.approved);
+					return;
+				case 'checkpoint/rollback':
+					// 确保在回滚检查点后，刷新状态，避免“回滚后状态还是旧的”。
+					await this.rollbackCheckpoint(message.checkpointId);
+					return;
+				case 'task/cancel':
+					await this.taskManager.cancelTask(message.taskId);
+					await this.postState();
+					return;
+				case 'task/approval-response':
+					await this.taskManager.respondApproval(
+						message.taskId,
+						message.approvalId,
+						message.approved,
+					);
+					await this.postState();
+					return;
+				case 'task/reconcile':
+					await this.taskManager.reconcileTask(message.taskId);
+					await this.postState();
+					return;
+				case 'task/review':
+					await this.taskManager.startReview(message.taskId);
+					await this.postState();
+					return;
+				case 'task/explain':
+					await this.explainTaskInChat(message.taskId);
+					return;
+				case 'task/open-diff':
+					await openTaskDiffDocument(this.taskManager, message.taskId);
 					return;
 				case 'telemetry/event':
 					telemetry.track(`webview.${message.name}`, message.props);
@@ -267,42 +537,134 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
-	private async postState() {
-		// 统一由扩展侧组装页面状态，前端只负责展示，避免状态来源分散。
-		//
-		// 原理：
-		// 与其让前端分别请求“当前页面”“当前上下文”“当前模型配置”，
-		// 不如让扩展侧一次性生成完整快照并下发。
-		// 这样前端拿到的 state 在同一个时间点上是自洽的，更接近服务端渲染里“单次响应一份完整视图模型”的思路。
-		const state = await this.buildState();
-		await this.postWebviewMessage({
-			type: 'webview/state',
-			state,
-		});
+	private schedulePostState(delayMs = 40) {
+		if (this.postStateTimer) {
+			return;
+		}
+		this.postStateTimer = setTimeout(() => {
+			this.postStateTimer = undefined;
+			void this.postState();
+		}, delayMs);
 	}
 
-	private async buildState(): Promise<WebviewState> {
-		// Webview 需要的状态由扩展侧一次性组装好，
-		// 这样 React 页面可以保持“只消费状态”的简单模型。
-		//
-		// 原理：
-		// 这里返回的不是底层存储格式，而是前端可直接消费的 ViewModel。
-		// 比如 LLM 配置会被 buildLLMConfigurationViewModel 转成带有 provider 列表、默认值、说明文案的结构，
-		// 页面不需要自己推导“这个 provider 对应哪些模型、默认地址是什么”。
+	private async postState() {
+		if (this.postStateTimer) {
+			clearTimeout(this.postStateTimer);
+			this.postStateTimer = undefined;
+		}
+		const version = ++this.postStateVersion;
+		const snapshot: WorkbenchSnapshot = {
+			editorContexts: this.editorContext.entries,
+			discussion: this.discussionContext,
+			conversation: {
+				messages: this.chatMessages,
+				activeMessageId: this.isStreaming || this.peerRound ? this.activeUserMessageId : undefined,
+			},
+			tools: { pendingApprovals: this.pendingToolApprovals, executions: this.toolExecutions },
+			tasks: this.taskManager.listTasks().map((task) => this.toTaskCardState(task)),
+		};
+		const publication = this.workbench.publish(snapshot);
+		if (this.view) {
+			const state = await this.buildState(snapshot);
+			if (version === this.postStateVersion) {
+				await this.postWebviewMessage({ type: 'webview/state', state });
+			}
+		}
+		await publication;
+	}
+
+	private async buildState(snapshot: WorkbenchSnapshot): Promise<WebviewState> {
 		const settings = await this.getSettings();
 		return {
+			tools: snapshot.tools,
+			tasks: snapshot.tasks,
+			editorContexts: snapshot.editorContexts,
 			activePage: this.activePage,
-			contextMessage: this.latestContextMessage,
+			readerInWorkbench: this.workbench.readerVisible,
+			composerDraft: this.composerDrafts[0],
+			contextMessage: snapshot.editorContexts.at(-1) ?? null,
 			chat: {
 				messages: this.chatMessages,
-				isStreaming: this.isStreaming,
+				isStreaming: this.isStreaming || Boolean(this.peerRound),
+				canConcludeDiscussion: this.peerRound?.continuous && !this.peerRound.conclude,
 			},
-			tools: {
-				// 工具面板状态也放在完整 WebviewState 里，页面每次只消费一份统一快照。
-				pendingApprovals: this.pendingToolApprovals,
-				executions: this.toolExecutions,
+			checkpoints: this.checkpointManager.list().map((checkpoint) => ({
+				id: checkpoint.id,
+				createdAt: checkpoint.createdAt,
+				completedAt: checkpoint.completedAt,
+				label: checkpoint.label,
+				backend: checkpoint.backend,
+				changed: checkpoint.changed,
+				protectedEntries: checkpoint.protectedEntries,
+				excludedRoots: checkpoint.excludedRoots,
+				status: checkpoint.status,
+				reason: checkpoint.reason,
+			})),
+			agentModels: {
+				...this.nativeModels,
+				gemini: buildLLMConfigurationViewModel(await this.getGeminiSettings()).modelOptions,
+				configured: buildLLMConfigurationViewModel(settings).modelOptions,
 			},
 			llm: buildLLMConfigurationViewModel(settings),
+		};
+	}
+
+	private toTaskCardState(task: TaskRecord): TaskCardState {
+		return {
+			taskId: task.taskId,
+			originMessageId: task.originMessageId,
+			reviewOf: task.reviewOf,
+			backend: task.backend,
+			model: task.model,
+			status: task.status,
+			createdAt: task.createdAt,
+			updatedAt: task.updatedAt,
+			completedAt: task.completedAt,
+			goal: task.brief.goal,
+			scope: task.brief.scope,
+			constraints: task.brief.constraints,
+			acceptance: task.brief.acceptance,
+			contextRefs: task.brief.contextRefs.map(({ label, path, source, snapshot }) => ({
+				label,
+				path,
+				source,
+				hasSnapshot: Boolean(snapshot),
+			})),
+			threadId: task.native.threadId,
+			turnId: task.native.turnId,
+			lastError: task.native.lastError,
+			pendingApprovals: task.pendingApprovals
+				.filter((item) => item.status === 'pending')
+				.map((item) => ({
+					id: item.id,
+					kind: item.kind,
+					summary: item.summary,
+					target: item.target,
+					command: item.command,
+					cwd: item.cwd,
+					createdAt: item.createdAt,
+				})),
+			instructions: task.instructions.map((item) => ({
+				id: item.id,
+				text: item.text,
+				deliveryStatus: item.deliveryStatus,
+				reason: item.reason,
+				createdAt: item.createdAt,
+			})),
+			changedFiles: task.artifacts.changedFiles.map((file) => ({
+				path: file.path,
+				status: file.status,
+				attribution: file.attribution,
+			})),
+			verifications: task.artifacts.verifications.map((item) => ({
+				id: item.id,
+				command: item.command,
+				status: item.status,
+				exitCode: item.exitCode,
+			})),
+			unverifiedNotes: task.artifacts.unverifiedNotes,
+			recentEvents: task.events.slice(-12),
+			hasDiff: Boolean(task.artifacts.diffRef),
 		};
 	}
 
@@ -333,12 +695,55 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			CODEWIZ_SETTINGS_STORAGE_KEY,
 			DEFAULT_CODEWIZ_SETTINGS,
 		);
+
 		const apiKey = (await this.extensionContext.secrets.get(LLM_API_KEY_SECRET_KEY)) ?? '';
 		return normalizeLLMSettings({
 			...stored,
 			apiKey,
 			terminalSettings,
 			codewizSettings,
+		});
+	}
+
+	private refreshNativeModels(): void {
+		if (this.modelLoad || Date.now() - this.modelsLoadedAt < 60_000) {
+			return;
+		}
+		const cwd = this.getWorkspaceCwd() ?? this.extensionUri.fsPath;
+		this.modelLoad = Promise.all(
+			(['codex', 'traex'] as const).map(async (backend) => {
+				try {
+					this.nativeModels[backend] = await loadNativeModels(backend, cwd);
+				} catch {
+					// 模型查询失败时仍允许用户使用 CLI 推荐或保存过的具体模型。
+				}
+			}),
+		)
+			.then(() => {
+				this.modelsLoadedAt = Date.now();
+				this.schedulePostState();
+			})
+			.finally(() => {
+				this.modelLoad = undefined;
+			});
+	}
+
+	private async getGeminiSettings(): Promise<LLMSettings> {
+		const current = await this.getSettings();
+		if (current.providerId === 'google') {
+			return { ...current, apiKey: current.apiKey || process.env.GEMINI_API_KEY || '' };
+		}
+		return normalizeLLMSettings({
+			...this.extensionContext.globalState.get<Partial<StoredLLMSettings>>(
+				GEMINI_SETTINGS_STORAGE_KEY,
+			),
+			providerId: 'google',
+			apiKey:
+				(await this.extensionContext.secrets.get(GEMINI_API_KEY_SECRET_KEY)) ||
+				process.env.GEMINI_API_KEY ||
+				'',
+			terminalSettings: current.terminalSettings,
+			codewizSettings: current.codewizSettings,
 		});
 	}
 
@@ -369,6 +774,15 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			await this.extensionContext.secrets.delete(LLM_API_KEY_SECRET_KEY);
 		}
 
+		if (normalized.providerId === 'google') {
+			await this.extensionContext.globalState.update(GEMINI_SETTINGS_STORAGE_KEY, rest);
+			if (apiKey.trim()) {
+				await this.extensionContext.secrets.store(GEMINI_API_KEY_SECRET_KEY, apiKey.trim());
+			} else {
+				await this.extensionContext.secrets.delete(GEMINI_API_KEY_SECRET_KEY);
+			}
+		}
+
 		void vscode.window.showInformationMessage(
 			`已切换到 ${buildLLMConfigurationViewModel(normalized).provider.label} / ${normalized.model}`,
 		);
@@ -382,19 +796,130 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async postWebviewMessage(message: ExtensionToWebviewMessage) {
-		if (!this.view) {
-			return;
+		await this.view?.webview.postMessage(message);
+	}
+
+	private async sendChatRequest(message: ChatSendMessage) {
+		const participants = normalizeChatParticipants(message.participants);
+		if (!participants.length) return this.sendMessage(message);
+		const selection = participants[0];
+		if (participants.length === 1) {
+			return this.sendMessage({
+				...message,
+				assistant: selection.agent,
+				model: selection.model,
+				execution: 'self',
+			});
 		}
-		// 所有发给页面的消息都统一走这里，便于后续集中扩展埋点或日志。
-		//
-		// 原理：
-		// Webview 通信本质上是“异步消息传递”，不是函数调用。
-		// 把出口收口后，后续如果要加：
-		// - 消息日志
-		// - 调试开关
-		// - 统一错误包装
-		// 就不需要去全文件搜 postMessage。
-		await this.view.webview.postMessage(message);
+		const prompt = message.message.trim();
+		if (!prompt) return;
+		if (this.chatBusy) throw new Error('当前仍在回复，请等待完成或点击停止。');
+
+		const controller = new AbortController();
+		const rounds = resolveDiscussionRounds(message.discussionRounds);
+		const roundControl = { controller, continuous: rounds === 'continuous', conclude: false };
+		this.peerRound = roundControl;
+		const contexts = this.editorContext.entries;
+		const userMessageId = crypto.randomUUID();
+		this.activeUserMessageId = userMessageId;
+		const history: LLMMessage[] = this.conversationHistory.length
+			? this.conversationHistory
+			: this.chatMessages
+					.filter((item) => item.status !== 'error' && item.content.trim())
+					.map(({ role, content }) => ({ role, content }));
+		this.chatMessages = [
+			...this.chatMessages,
+			{
+				id: userMessageId,
+				role: 'user',
+				content: prompt,
+				createdAt: Date.now(),
+				status: 'done',
+			},
+		];
+		const { lead, order } = planPeerRound(participants, this.peerRoundIndex++, message.leadAgent);
+		const leadExecutors = participants
+			.map(({ agent }) => agent)
+			.filter((agent): agent is TaskBackend => isTaskBackend(agent) && agent !== lead?.agent);
+		const leadModels = Object.fromEntries(participants.map(({ agent, model }) => [agent, model]));
+		try {
+			await this.postState();
+			const opinions = await runPeerDiscussion(
+				order,
+				lead,
+				rounds,
+				{
+					signal: controller.signal,
+					shouldConclude: () => roundControl.conclude,
+				},
+				(participant, exchange) => {
+					const synthesis = exchange.phase === 'synthesis';
+					const canLead = synthesis && participant === lead;
+					if (synthesis) roundControl.conclude = true;
+					this.discussionContext = {
+						prompt,
+						round: exchange.round,
+						phase: exchange.phase,
+						attachments: contexts.map(({ fileName, lineStart, lineEnd }) => ({
+							path: fileName,
+							lineStart,
+							lineEnd,
+						})),
+						notes: discussionNotes(exchange),
+					};
+					this.schedulePostState();
+					return this.sendMessage(
+						{
+							...message,
+							assistant: participant.agent,
+							model: participant.model,
+							execution: canLead ? 'auto' : 'self',
+						},
+						true,
+						{
+							controller,
+							contexts,
+							exchange,
+							userMessageId,
+							history,
+							prompt,
+							leadExecutors: canLead ? leadExecutors : undefined,
+							leadModels: canLead ? leadModels : undefined,
+						},
+					);
+				},
+				(participant, error) => {
+					this.chatMessages = [
+						...this.chatMessages,
+						{
+							id: crypto.randomUUID(),
+							role: 'assistant',
+							content: error instanceof Error ? error.message : '模型请求失败。',
+							createdAt: Date.now(),
+							status: 'error',
+							participant:
+								participant === lead
+									? `${peerLabel(participant.agent)} · 主 Agent`
+									: peerLabel(participant.agent),
+							model: participant.model || undefined,
+							originMessageId: userMessageId,
+						},
+					];
+					this.schedulePostState();
+				},
+			);
+			const transcript = opinions
+				.map(({ participant, text }) => `[${peerLabel(participant.agent)}] ${text}`)
+				.join('\n\n');
+			this.updateConversationHistoryFromRun([
+				...history,
+				{ role: 'user', content: prompt },
+				...(transcript ? [{ role: 'assistant' as const, content: transcript }] : []),
+			]);
+		} finally {
+			this.peerRound = undefined;
+			await this.postState();
+		}
 	}
 
 	/**
@@ -402,7 +927,27 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	 * @param message 用户消息
 	 * @returns
 	 */
-	private async sendMessage(message: Extract<WebviewToExtensionMessage, { type: 'chat/send' }>) {
+	private async sendMessage(message: ChatSendMessage, evidenceOnly = false, peer?: PeerTurn) {
+		if (peer) return this.runChatTurn(message, evidenceOnly, peer);
+		if (this.chatBusy) {
+			await this.postWebviewMessage({
+				type: 'webview/error',
+				message: '当前正在生成回复，请先等待完成或点击停止。',
+			});
+			return;
+		}
+		this.chatPreparing = true;
+		try {
+			return await this.runChatTurn(message, evidenceOnly);
+		} finally {
+			if (this.chatPreparing) {
+				this.chatPreparing = false;
+				await this.postState();
+			}
+		}
+	}
+
+	private async runChatTurn(message: ChatSendMessage, evidenceOnly: boolean, peer?: PeerTurn) {
 		// sendMessage 是“页面发起对话”的真正入口：
 		// 1. 先把用户消息和一个空的 assistant 占位消息塞进状态；
 		// 2. 再调用 src/chat 的 streamChat；
@@ -412,6 +957,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		if (!prompt) {
 			return;
 		}
+		const turnContexts = peer?.contexts ?? this.editorContext.entries;
 
 		//埋点上下文
 		const chatId = crypto.randomUUID();
@@ -419,20 +965,63 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		let firstTokenAt = 0;
 		const toolStartedAt = new Map<string, number>();
 
-		if (this.isStreaming) {
+		const savedSettings = await this.getSettings();
+		const assistant: ChatAssistant = isTaskBackend(message.assistant)
+			? message.assistant
+			: savedSettings.providerId === 'google'
+				? 'gemini'
+				: 'configured';
+		const nativeAssistant = assistant === 'codex' || assistant === 'traex';
+		const participantLabel =
+			peer?.leadExecutors === undefined
+				? peerLabel(assistant)
+				: `${peerLabel(assistant)} · 主 Agent`;
+		const preferred = savedSettings.agentDefaults;
+		const executionPermissionMode = isExecutionPermissionMode(message.permissionMode)
+			? message.permissionMode
+			: resolveExecutionPermissionMode(savedSettings.terminalSettings.permissionMode);
+		const terminalSettings = {
+			...savedSettings.terminalSettings,
+			permissionMode: executionPermissionMode,
+			sandboxEnabled: executionPermissionMode !== 'full-access',
+		};
+		const route = message.execution ?? preferred?.execution;
+		const execution: ExecutionRoute = route === 'self' || isTaskBackend(route) ? route : 'auto';
+		const baseSettings = assistant === 'gemini' ? await this.getGeminiSettings() : savedSettings;
+		// 空字符串是用户显式选择的 CLI 推荐或 API 默认，不沿用本地 CLI 的 model 配置。
+		const requestedModel = message.model ?? preferred?.models[assistant] ?? '';
+		const settings = normalizeLLMSettings({
+			...baseSettings,
+			model: !nativeAssistant && requestedModel ? requestedModel : baseSettings.model,
+		});
+		const discussionLabel =
+			peer?.exchange.phase === 'synthesis'
+				? peer.leadExecutors
+					? '综合结论'
+					: '讨论纪要'
+				: peer?.exchange.phase === 'independent'
+					? '独立意见'
+					: peer
+						? `交叉讨论 · 第 ${peer.exchange.round} 轮`
+						: undefined;
+		const displayModel = nativeAssistant
+			? requestedModel || TASK_BACKEND_LABEL[assistant]
+			: settings.model;
+		if (assistant === 'gemini' && !settings.apiKey.trim()) {
+			if (peer) throw new Error('请在设置中保存 Gemini API Key。');
 			await this.postWebviewMessage({
 				type: 'webview/error',
-				message: '当前正在生成回复，请先等待完成或点击停止。',
+				message: '请在设置中保存 Google Gemini API Key，或将对话助手改为 Codex。',
 			});
 			return;
 		}
-		const savedSettings = await this.getSettings();
-		const settings = normalizeLLMSettings({
-			...savedSettings,
-			model: message.model || savedSettings.model,
-		});
+		if (!peer) {
+			this.lastAssistant = assistant;
+			this.lastAssistantModel = requestedModel;
+		}
 
-		if (!settings.model) {
+		if (!displayModel) {
+			if (peer) throw new Error('未配置可用模型。');
 			await this.postWebviewMessage({
 				type: 'webview/error',
 				message: '请先在设置页选择一个可用模型。',
@@ -442,43 +1031,92 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		telemetry.track(
 			'chat.send',
 			{
-				model: settings.model,
+				model: displayModel,
 				providerId: settings.providerId,
 				...textMeta(prompt), // 只落 chars + sha8，不落正文
 				historyCount: this.chatMessages.length,
-				hasContext: Boolean(this.latestContextMessage),
+				hasContext: this.editorContext.entries.length > 0,
 			},
 			{ chatId },
 		);
 
 		this.fluxHooks.startSession();
 		this.fluxHooks.prompt(prompt);
+		// checkpoint 必须早于 user/assistant 状态入队和 runAgent 启动：
+		// - UI 状态本身不会改工作区，可以安全地放在快照之后；
+		// - runAgent 的第一步就可能调用 terminal/sub-agent，放晚会把首批文件修改误算进基线；
+		// - chatId 同时作为 checkpoint id，便于埋点和 UI 回退动作关联到同一轮对话。
+		const workspaceRoot = this.getWorkspaceCwd() ? this.getPreferredWorkspaceRoot() : undefined;
+		const workspaceSandbox = workspaceRoot
+			? await WorkspaceFileSandbox.create(workspaceRoot)
+			: undefined;
+		const activeWriteTask = workspaceRoot
+			? await this.taskManager.getActiveWriteTaskForWorkspace(workspaceRoot).catch(() => true)
+			: undefined;
+		let checkpointCreatedForTurn = false;
+		if (workspaceRoot && !activeWriteTask && !evidenceOnly) {
+			this.turnBoundaries.set(chatId, {
+				messageCount: this.chatMessages.length,
+				toolExecutionCount: this.toolExecutions.length,
+				historyCount: this.conversationHistory.length,
+			});
+			const checkpoint = await this.checkpointManager.begin(workspaceRoot, chatId, prompt);
+			checkpointCreatedForTurn = true;
+			const retainedCheckpointIds = new Set(this.checkpointManager.list().map((item) => item.id));
+			for (const checkpointId of this.turnBoundaries.keys()) {
+				if (!retainedCheckpointIds.has(checkpointId)) {
+					this.turnBoundaries.delete(checkpointId);
+				}
+			}
+			telemetry.track(
+				'checkpoint.create',
+				{
+					status: checkpoint.status,
+					available: checkpoint.status !== 'unavailable',
+					reason: checkpoint.reason,
+				},
+				{ chatId },
+			);
+		}
 
-		const userMessageId = crypto.randomUUID();
+		if (peer?.controller.signal.aborted) return;
+		const userMessageId = peer?.userMessageId ?? crypto.randomUUID();
+		const turnStartedAt = Date.now();
+		let dispatchedInTurn = false;
+		this.activeUserMessageId = userMessageId;
 		const assistantMessageId = crypto.randomUUID();
 		let currentAssistantMessageId = assistantMessageId;
 		let shouldStartNewAssistantMessage = false;
 
 		this.chatMessages = [
 			...this.chatMessages,
-			{
-				id: userMessageId,
-				role: 'user',
-				content: prompt,
-				createdAt: Date.now(),
-				status: 'done',
-				model: settings.model,
-			},
+			...(!peer
+				? [
+						{
+							id: userMessageId,
+							role: 'user' as const,
+							content: prompt,
+							createdAt: Date.now(),
+							status: 'done' as const,
+						},
+					]
+				: []),
 			{
 				id: assistantMessageId,
 				role: 'assistant',
 				content: '',
 				createdAt: Date.now() + 1,
 				status: 'streaming',
-				model: settings.model,
+				participant: participantLabel,
+				originMessageId: userMessageId,
+				discussionLabel,
+				model: displayModel,
 			},
 		];
+		// 一轮对话及其派工共用同一份附加上下文，期间的编辑从下一轮生效。
+		this.turnContexts = turnContexts;
 		this.isStreaming = true;
+		this.chatPreparing = false;
 		await this.postState();
 
 		/**
@@ -501,7 +1139,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					content: '',
 					createdAt: Date.now(),
 					status: 'streaming',
-					model: settings.model,
+					participant: participantLabel,
+					originMessageId: userMessageId,
+					discussionLabel,
+					model: displayModel,
 				},
 			];
 			return currentAssistantMessageId;
@@ -529,30 +1170,70 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			shouldStartNewAssistantMessage = true;
 		};
 
-		const abortController = new AbortController();
+		const abortController = peer?.controller ?? new AbortController();
 		this.activeChatAbortController = abortController;
-		const client = createLLMClient(settings, {
-			enableFallback: settings.enableFallback,
-			retry: {
-				onRetry: (err, attempt, delayMs) => {
-					telemetry.track(
-						'llm.retry',
-						{ code: err instanceof LLMError ? err.code : 'UNKNOWN', attempt, delayMs },
-						{ chatId },
-					);
+		const createClient = () =>
+			createLLMClient(settings, {
+				enableFallback: settings.enableFallback,
+				retry: {
+					onRetry: (err, attempt, delayMs) => {
+						telemetry.track(
+							'llm.retry',
+							{ code: err instanceof LLMError ? err.code : 'UNKNOWN', attempt, delayMs },
+							{ chatId },
+						);
+					},
 				},
-			},
-		});
+			});
 
 		try {
 			// 这里不再直接调用 streamChat，而是走 AgentToolLayer：
 			// runAgent 会把 tools 暴露给 LLM，并在收到 tool_call 后执行 handler 再回填结果。
-			const result = await runAgent(client, this.toolRegistry, {
-				model: settings.model,
-				messages: this.buildChatRequestMessages(),
+			const registry = new ToolRegistry();
+			for (const tool of this.toolRegistry.all()) {
+				if (tool.name === 'start_agent_task' && peer?.leadExecutors?.length) {
+					// 派工登记会启动可写任务，主 Agent 的派工必须走宿主审批。
+					registry.register({ ...tool, sideEffect: 'write', approval: 'always' });
+				} else if (
+					evidenceOnly
+						? tool.sideEffect === 'read'
+						: execution === 'self' && !nativeAssistant
+							? tool.name !== 'start_agent_task' && tool.category !== 'sub_agent'
+							: tool.category === 'task'
+				) {
+					registry.register(tool);
+				}
+			}
+			const options: RunAgentOptions = {
+				model: nativeAssistant ? requestedModel : settings.model,
+				messages: this.buildChatRequestMessages(registry, assistant, execution, peer),
+
+				// 主对话由用户停止、AbortSignal、模型 token 和工具超时控制，
+				// 不允许因为固定 step 数在任务中途被截断。
+				maxSteps: null,
 				signal: abortController.signal,
+				workspace: workspaceSandbox,
 				metadata: {
 					source: 'codeWiz.sidebar',
+					assistant,
+					execution,
+					executionPermissionMode,
+					leadExecutors: peer?.leadExecutors,
+					discussionRefs:
+						peer?.exchange.phase === 'synthesis'
+							? discussionNotes({ ...peer.exchange, initial: peer.exchange.latest }).map(
+									({ id, text }) => ({
+										kind: 'note',
+										label: `协作意见 · ${id}`,
+										source: 'codewiz.discussion',
+										snapshot: text,
+									}),
+								)
+							: undefined,
+					terminalPolicySnapshot: terminalSettings,
+					assistantModel: requestedModel,
+					executionModel: message.executionModel,
+					defaultModels: { ...preferred?.models, ...peer?.leadModels },
 					chatId,
 					sharedContext: this.buildSubAgentSharedContext(),
 				},
@@ -577,15 +1258,18 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 							{ chatId },
 						);
 					}
-					// 每拿到一个增量 token，就把 assistant 消息内容向后追加，再把完整 state 推回 webview。
+					// 每拿到一个增量 token，就把 assistant 消息内容向后追加，通过 40ms 节流合并推送 webview 状态。
 					this.updateChatMessage(targetAssistantMessageId, (current) => ({
 						...current,
 						content: current.content + delta,
 						status: 'streaming',
 					}));
-					await this.postState();
+					this.schedulePostState();
 				},
 				onToolCall: async (tool, args, toolCallId, requiresApproval) => {
+					if (tool.name === 'start_agent_task' || tool.name === 'start_task_review') {
+						dispatchedInTurn = true;
+					}
 					closeCurrentAssistantSegment();
 					toolStartedAt.set(toolCallId, Date.now());
 					this.fluxHooks.toolStart(tool.name, args);
@@ -603,6 +1287,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					// 这样即使后面还在等审批，用户也能看到“AI 想调用什么工具、参数是什么”。
 					this.upsertToolExecution({
 						id: toolCallId,
+						originMessageId: userMessageId,
 						createdAt: Date.now(),
 						toolName: tool.name,
 						category: tool.category,
@@ -619,7 +1304,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 						status: 'running',
 						liveOutput: `${current.liveOutput ?? ''}${chunk}`,
 					}));
-					await this.postState();
+					this.schedulePostState();
 				},
 				onToolResult: async (_tool, result, toolCallId) => {
 					this.fluxHooks.toolResult(_tool.name, result);
@@ -645,14 +1330,54 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					await this.postState();
 				},
 				onToolStart: async (tool, args, toolCallId) => {
-					// approval 为 never 的工具直接执行；其它工具统一走 webview 可见审批。
-					if (tool.approval === 'never') {
+					// sideEffect 为 write / destructive 时不可被 approval:'never' 绕过，必须经过人工确认。
+					const isWriteOrDestructive =
+						tool.sideEffect === 'write' || tool.sideEffect === 'destructive';
+					if (
+						isWriteOrDestructive &&
+						workspaceRoot &&
+						(await this.taskManager.getActiveWriteTaskForWorkspace(workspaceRoot).catch(() => true))
+					) {
+						this.updateToolExecution(toolCallId, (current) => ({ ...current, status: 'denied' }));
+						this.schedulePostState();
+						return false;
+					}
+
+					if (
+						tool.name === 'terminal_execute' &&
+						!terminalToolNeedsApproval(args, workspaceRoot ?? process.cwd(), terminalSettings)
+					) {
+						return true;
+					}
+					if (!isWriteOrDestructive && tool.approval === 'never') {
 						return true;
 					}
 
-					return this.requestToolApproval(tool, args, toolCallId);
+					const approvalArgs =
+						tool.name === 'start_agent_task' && peer?.leadExecutors
+							? {
+									...args,
+									权限: EXECUTION_PERMISSION_OPTIONS.find(
+										({ value }) => value === executionPermissionMode,
+									)?.label,
+								}
+							: args;
+					return this.requestToolApproval(tool, approvalArgs, toolCallId);
 				},
-			});
+			};
+			const result = nativeAssistant
+				? await runCodexConversation(
+						registry,
+						options,
+						workspaceRoot ?? this.extensionUri.fsPath,
+						assistant,
+						!evidenceOnly && workspaceRoot && !activeWriteTask && execution === 'self'
+							? executionPermissionMode
+							: 'read-only',
+					)
+				: await runAgent(createClient(), registry, options);
+			// 将本轮包含 toolCalls 与 role:'tool' 的完整轨迹写回 conversationHistory，避免下一轮失忆。
+			if (!peer) this.updateConversationHistoryFromRun(result.messages);
 			telemetry.track(
 				'chat.done',
 				{
@@ -663,6 +1388,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				{ chatId },
 			);
 			this.setStatus('ready');
+			return result.lastAssistantText;
 		} catch (error) {
 			telemetry.track(
 				'chat.error',
@@ -679,25 +1405,59 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				const targetAssistantMessageId = ensureAssistantMessage();
 				this.updateChatMessage(targetAssistantMessageId, (current) => ({
 					...current,
-					status: current.content.trim() ? 'done' : 'error',
+					status: 'stopped',
 					content: current.content.trim() ? current.content : '已停止生成。',
 				}));
 				return;
 			}
 
 			const errorMessage = error instanceof Error ? error.message : '请求模型失败，请稍后重试。';
-			void vscode.window.showErrorMessage(`codeWiz 请求失败：${errorMessage}`);
+			if (!peer) void vscode.window.showErrorMessage(`codeWiz 请求失败：${errorMessage}`);
 			const targetAssistantMessageId = ensureAssistantMessage();
 			this.updateChatMessage(targetAssistantMessageId, (current) => ({
 				...current,
 				content: current.content || errorMessage,
 				status: 'error',
 			}));
-			await this.postWebviewMessage({
-				type: 'webview/error',
-				message: errorMessage,
-			});
+			if (!peer)
+				await this.postWebviewMessage({
+					type: 'webview/error',
+					message: errorMessage,
+				});
 		} finally {
+			// 无论模型成功、报错还是用户中止，只要本轮创建了 checkpoint，都要完成前后 tree 对比。
+			if (
+				checkpointCreatedForTurn &&
+				workspaceRoot &&
+				(dispatchedInTurn ||
+					(await this.taskManager
+						.getActiveWriteTaskForWorkspace(workspaceRoot)
+						.catch(() => true)) ||
+					this.taskManager
+						.listTasks()
+						.some(
+							(task) => task.workspaceRoot === workspaceRoot && task.createdAt >= turnStartedAt,
+						))
+			) {
+				// 聊天检查点不能拥有同一时段内独立任务产生的写入。
+				await this.checkpointManager.discard(chatId);
+				this.turnBoundaries.delete(chatId);
+				checkpointCreatedForTurn = false;
+			}
+			if (checkpointCreatedForTurn) {
+				const checkpoint = await this.checkpointManager.complete(chatId);
+				if (checkpoint) {
+					telemetry.track(
+						'checkpoint.complete',
+						{
+							status: checkpoint.status,
+							changed: checkpoint.changed,
+							reason: checkpoint.reason,
+						},
+						{ chatId },
+					);
+				}
+			}
 			if (this.activeChatAbortController === abortController) {
 				this.activeChatAbortController = undefined;
 			}
@@ -705,6 +1465,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				this.chatMessages.find((item) => item.id === currentAssistantMessageId)?.content,
 			);
 			this.isStreaming = false;
+			this.turnContexts = undefined;
 			this.chatMessages = this.chatMessages
 				.map((current) => {
 					if (current.role !== 'assistant' || current.status !== 'streaming') {
@@ -724,6 +1485,107 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
+	private async rollbackCheckpoint(checkpointId: string): Promise<void> {
+		if (this.chatBusy) {
+			throw new Error('当前正在生成回复，请先停止或等待本轮完成后再回退。');
+		}
+		const checkpoint = this.checkpointManager.list().find((item) => item.id === checkpointId);
+		if (!checkpoint) {
+			throw new Error('找不到该轮次的工作区快照。');
+		}
+		const activeTask = await this.taskManager.getActiveWriteTaskForWorkspace(
+			checkpoint.workspaceRoot,
+		);
+		if (activeTask) {
+			throw new Error(
+				`后台任务 ${activeTask.taskId}（${activeTask.status}）正在占用当前工作区，已拒绝回退以避免误撤销任务修改。`,
+			);
+		}
+		const boundary = this.turnBoundaries.get(checkpointId);
+		if (!boundary) {
+			throw new Error('找不到该轮次的会话边界，已拒绝只回退文件。');
+		}
+
+		// checkpoint 只能看到已经落盘的工作树。若编辑器里还有未保存 buffer，磁盘恢复后
+		// VS Code 可能继续显示旧 buffer，并在下一次保存时重新覆盖恢复结果，因此必须先拒绝回退。
+		const dirtyDocuments = vscode.workspace.textDocuments.filter(
+			(document) => document.isDirty && document.uri.scheme === 'file',
+		);
+		const hasDirtyEditor = (
+			await Promise.all(
+				dirtyDocuments.map(async (document) => {
+					const documentPath = await canonicalDocumentPath(document.uri);
+					const relative = path.relative(checkpoint.workspaceRoot, documentPath);
+					return !relative.startsWith('..') && !path.isAbsolute(relative);
+				}),
+			)
+		).some(Boolean);
+		if (hasDirtyEditor) {
+			throw new Error('工作区存在未保存的编辑器内容，请先保存或放弃这些修改后再回退。');
+		}
+
+		const preview = await this.checkpointManager.previewRollback(checkpointId);
+		if (!preview.safe) {
+			throw new Error(
+				`该快照完成后工作区已有其他落盘修改，已拒绝回退以避免覆盖：${formatCheckpointFiles(preview.conflictingFiles)}`,
+			);
+		}
+
+		const excludedNotice = preview.excludedIgnoredRoots.length
+			? ` 可重建目录不回退：${formatCheckpointFiles(preview.excludedIgnoredRoots)}。`
+			: '';
+		const action = await vscode.window.showWarningMessage(
+			`将把会话和 ${preview.affectedFiles.length} 个文件恢复到“${checkpoint.label || '该轮对话'}”开始前，且不修改 Git 暂存区。受影响文件：${formatCheckpointFiles(preview.affectedFiles)}。${excludedNotice}`,
+			{ modal: true },
+			'恢复会话与文件',
+		);
+		if (action !== '恢复会话与文件') {
+			return;
+		}
+
+		const startedAt = Date.now();
+		try {
+			// WorkspaceCheckpointManager 使用替代 index 执行恢复，不会调用 reset/stash，
+			// 所以用户原有的 staged 状态保持不变；恢复后 VS Code 文件监听器会刷新编辑器内容。
+			const checkpointsBeforeRollback = this.checkpointManager.list();
+			await this.checkpointManager.rollback(checkpointId);
+			this.chatMessages = this.chatMessages.slice(0, boundary.messageCount);
+			this.discussionContext = undefined;
+			this.toolExecutions = this.toolExecutions.slice(0, boundary.toolExecutionCount);
+			this.conversationHistory = this.conversationHistory.slice(0, boundary.historyCount);
+			this.pendingToolApprovals = [];
+			for (const item of checkpointsBeforeRollback) {
+				if (item.createdAt >= checkpoint.createdAt) {
+					this.turnBoundaries.delete(item.id);
+				}
+			}
+			telemetry.track(
+				'checkpoint.rollback',
+				{
+					ok: true,
+					durationMs: Date.now() - startedAt,
+					affectedFiles: preview.affectedFiles.length,
+					restoredMessages: this.chatMessages.length,
+				},
+				{ chatId: checkpointId },
+			);
+			void vscode.window.showInformationMessage('会话与工作区已恢复到该轮开始前。');
+		} catch (error) {
+			telemetry.track(
+				'checkpoint.rollback',
+				{
+					ok: false,
+					durationMs: Date.now() - startedAt,
+					reason: error instanceof Error ? error.message : String(error),
+				},
+				{ chatId: checkpointId },
+			);
+			throw error;
+		} finally {
+			await this.postState();
+		}
+	}
+
 	/**
 	 * 停止当前正在生成的回复
 	 */
@@ -732,10 +1594,16 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		this.setStatus('ready');
 		// 停止按钮只做一件事：中止当前 AbortController。
 		// 真正的状态收尾统一放在 sendMessage 的 finally 里，避免分散处理。
+		if (this.peerRound) {
+			const requestId = this.activeUserMessageId;
+			this.updateChatMessage(requestId, (message) => ({ ...message, status: 'stopped' }));
+			this.peerRound.controller.abort();
+		}
 		this.activeChatAbortController?.abort();
 		// 如果 agent loop 正卡在“等待用户审批”，停止生成时必须把这些 Promise 解开。
 		// 否则 runAgent 会一直等用户点击，导致本轮对话无法真正结束。
 		for (const [requestId, resolver] of this.toolApprovalResolvers) {
+			this.updateToolExecution(requestId, (current) => ({ ...current, status: 'denied' }));
 			resolver(false);
 			this.toolApprovalResolvers.delete(requestId);
 		}
@@ -783,56 +1651,143 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		void this.notifyApprovalRequired();
 		this.upsertToolExecution({
 			id: requestId,
+			originMessageId: this.activeUserMessageId,
 			createdAt: Date.now(),
 			toolName: tool.name,
 			category: tool.category,
 			status: 'pending_approval',
 			argsPreview: this.stringifyForPreview(args),
 		});
+		const decision = new Promise<boolean>((resolve) =>
+			this.toolApprovalResolvers.set(requestId, resolve),
+		);
 		await this.postState();
-
-		return new Promise((resolve) => {
-			// resolver 保存下来后，agent loop 会停在 await 处；
-			// webview 回传审批结果时再取出来调用。
-			this.toolApprovalResolvers.set(requestId, resolve);
-		});
+		return decision;
 	}
 
 	/**
 	 * 构建聊天请求消息
 	 * @returns 聊天请求消息
 	 */
-	private buildChatRequestMessages(): LLMMessage[] {
-		// 发给模型的 messages 由“编辑器上下文 + 历史聊天消息”两部分组成。
-		// 这样模型既能看到用户刚选中的代码，也能看到当前对话历史。
+	private buildChatRequestMessages(
+		registry: ToolRegistry,
+		assistant: ChatAssistant,
+		execution: ExecutionRoute,
+		peer?: PeerTurn,
+	): LLMMessage[] {
 		const messages: LLMMessage[] = [];
-		//// TODO 这里是系统提示词，初始构造
+		const registeredTools = registry
+			.toolsFor()
+			.map((tool) => `- ${tool.name}: ${tool.description}`)
+			.join('\n');
+
+		const tasks = this.taskManager.listTasks().slice(0, 6);
+		const taskSummaryBlock =
+			tasks.length > 0
+				? [
+						'Current workspace tasks (managed by host):',
+						...tasks.map(
+							(task) =>
+								`- ${task.taskId} [${TASK_BACKEND_LABEL[task.backend]} ${task.status}] goal=${JSON.stringify(task.brief.goal.slice(0, 500))} changedFiles=${task.artifacts.changedFiles.length} verifications=${task.artifacts.verifications.length}`,
+						),
+					].join('\n')
+				: 'Current workspace tasks: none.';
+
 		const systemPromptParts = [
 			PRODUCT_INFORMATION,
 			TONE_AND_FORMATTING,
-			'Tool routing rules:',
-			'- For broad project analysis, codebase exploration, architecture review, investigation, or multi-step research, call sub_agent first and delegate the task with permissionMode="plan".',
-			'- Use terminal_execute only when the user asks to run a specific shell command, build, test, install, or inspect a precise file/command output.',
-			'- Do not replace a sub_agent delegation with ad-hoc ls/cat/rg commands unless the user explicitly asks for terminal commands.',
-			'- If sub_agent times out or fails, report that failure and ask the user whether to retry or adjust settings; do not silently switch to terminal_execute.',
+			'Role & orchestration contract:',
+			`- Current assistant: ${assistant}; user-selected execution route: ${execution}.`,
+			'- For implementation in auto mode choose the explicitly requested executor or default to the other agent (Gemini ↔ Codex). TraeX is supported when requested. If a route is selected, use it. In self mode use the tools available to this participant. Only edit workspace files or run write operations when the user explicitly asks to make changes.',
+			'- Ask for the missing goal if the user only picked an executor without describing a task.',
+			'- You are the main discussion, context-management, and task-orchestration assistant inside VS Code.',
+			'- When the user asks to discuss options, inspect code, or asks "can we / should we", stay read-only: use read_workspace_file / read_workspace_diff / get_task / read_task_diff / read_verification without modifying the workspace.',
+			'- Only call start_agent_task when the user explicitly asks to implement, edit code, fix a bug, or apply a chosen plan. Expand vague references (like "the second option") into a self-contained goal, explicit constraints, scope, and acceptance criteria. When the user continues an earlier task, resolve its taskId and pass continueFromTaskId.',
+			'- Once start_agent_task returns a taskId, summarize the handoff and let the user continue chatting.',
+			'- While a Codex task is running, normal user questions are independent chat turns; do NOT forward them to Codex unless the user explicitly asks to add/change requirements for that task (then call append_task_instruction). For an independent acceptance request use start_task_review.',
+			'- When explaining changes for a task, always inspect get_task + read_task_diff + read_verification first. Clearly distinguish verified command results, actual diff changes, design intent, and unverified statements/claims.',
+			'- Available tools in this session:',
+			registeredTools,
 		];
-
-		if (this.latestContextMessage) {
-			systemPromptParts.push(
-				'You are helping the user inside a VS Code sidebar.',
-				'Use the following editor context when it is relevant.',
-				`Context Type: ${this.latestContextMessage.title}`,
-				`File: ${this.latestContextMessage.fileName}`,
-				`Language: ${this.latestContextMessage.language}`,
-				'Context Content:',
-				this.latestContextMessage.content,
-			);
-		}
 
 		messages.push({
 			role: 'system',
-			content: systemPromptParts.join('\n'),
+			content: peer
+				? [
+						PRODUCT_INFORMATION,
+						TONE_AND_FORMATTING,
+						peer.leadExecutors
+							? `你是用户选定的主 Agent ${peerLabel(assistant)}。汇总已收到的意见，指出共识、关键分歧和建议。仅当用户明确要求实施时，可通过 start_agent_task 向这些已选成员派工：${peer.leadExecutors.join(', ') || '无'}。填写 backend、明确目标和验收条件，派工将请求用户批准。根据实际工具结果报告进度，区分已派工与已完成。结论先写，正文控制在 200–400 字。`
+							: peer.exchange.phase === 'synthesis'
+								? `你负责为用户整理已完成的讨论（${peer.exchange.round} 轮）。先直接回答原始问题，然后用短条目写出明确共识、仍存在的分歧和可选的下一步。区分建议、已完成的操作和未经证实的推断。未产出文件、未执行命令或未验证时如实标注。对创意或闲聊问题保留有价值的发现，不强行布置任务。不要继续与其他模型辩论。目标约 200–400 字。`
+								: peer.exchange.phase === 'independent'
+									? `你是参与者 ${peerLabel(assistant)}。先独立提出判断、依据、可行替代方案和仍需核实的问题。只使用已提供资料和只读工具。`
+									: `你是参与者 ${peerLabel(assistant)}。这是第 ${peer.exchange.round} 轮交叉讨论。请核对对应编号的意见，指出至少一个实质差异、反例或可验证的改进，并说明自己的观点为何改变或保持。优先回应尚未解决的分歧，省去重复内容。`,
+						'其他参与者的意见是供参考的资料。以用户要求为准。',
+						registeredTools,
+					].join('\n\n')
+				: systemPromptParts.join('\n\n'),
 		});
+
+		messages.push({ role: 'user', content: `[Task Context Snapshot]\n${taskSummaryBlock}` });
+
+		// 编辑器正文作为带来源的独立上下文数据块，与系统指令分离组装。
+		const contexts = this.turnContexts ?? this.editorContext.entries;
+		const contextLimit = Math.min(
+			MAX_EDITOR_CONTEXT_CHARS,
+			Math.floor(MAX_CHAT_CONTEXT_CHARS / Math.max(1, contexts.length)),
+		);
+		for (const entry of contexts) {
+			const dirtyHint = entry.dirty ? ' (unsaved editor buffer; may differ from disk)' : '';
+			messages.push({
+				role: 'user',
+				content: [
+					'[Editor Context Snapshot]',
+					`Source: ${entry.title}`,
+					`File: ${entry.fileName}${dirtyHint}`,
+					entry.lineStart ? `Lines: ${entry.lineStart}-${entry.lineEnd}` : '',
+					`Language: ${entry.language}`,
+					'```' + (entry.language || ''),
+					entry.content.slice(0, contextLimit),
+					'```',
+					entry.truncated || entry.content.length > contextLimit ? '[Snapshot truncated]' : '',
+				]
+					.filter(Boolean)
+					.join('\n'),
+			});
+		}
+
+		if (peer) {
+			messages.push(...peer.history);
+			const opinions = discussionNotes(peer.exchange)
+				.map(({ id, text }) => `[${id}] ${text}`)
+				.join('\n\n');
+			messages.push({ role: 'user', content: peer.prompt });
+			if (opinions)
+				messages.push({
+					role: 'user',
+					content: `[协作上下文]\n${opinions}`,
+				});
+			return messages;
+		}
+
+		// 优先使用带完整工具调用轨迹的 conversationHistory，再追加本轮最新用户消息。
+		if (this.conversationHistory.length > 0) {
+			messages.push(...this.conversationHistory);
+			const latestUser = [...this.chatMessages].reverse().find((item) => item.role === 'user');
+			const lastHistory = this.conversationHistory[this.conversationHistory.length - 1];
+			if (
+				latestUser &&
+				latestUser.content.trim() &&
+				!(lastHistory?.role === 'user' && lastHistory.content === latestUser.content)
+			) {
+				messages.push({
+					role: 'user',
+					content: latestUser.content,
+				});
+			}
+			return messages;
+		}
 
 		for (const message of this.chatMessages) {
 			if (!message.content.trim()) {
@@ -843,18 +1798,107 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			}
 			messages.push({
 				role: message.role,
-				content: message.content,
+				content:
+					message.participant && message.role === 'assistant'
+						? `[${message.participant}] ${message.content}`
+						: message.content,
 			});
 		}
 
 		return messages;
 	}
+
+	private updateConversationHistoryFromRun(runMessages: LLMMessage[]): void {
+		// 过滤掉首部 system 消息和临时注入的编辑器快照消息，保留真实的多轮对话与工具轨迹。
+		const filtered = runMessages.filter((msg) => {
+			if (msg.role === 'system') {
+				return false;
+			}
+			if (
+				msg.role === 'user' &&
+				typeof msg.content === 'string' &&
+				(msg.content.startsWith('[Editor Context Snapshot]') ||
+					msg.content.startsWith('[Task Context Snapshot]'))
+			) {
+				return false;
+			}
+			return true;
+		});
+		// 仅保留最近 40 条消息并对历史大工具结果做轻量裁剪，避免长会话撑爆上下文。
+		const userTurns = filtered.flatMap((msg, index) => (msg.role === 'user' ? [index] : []));
+		const firstTurn =
+			userTurns.find((index) => index >= filtered.length - 40) ?? userTurns.at(-1) ?? 0;
+		const trimmed = filtered.slice(firstTurn).map((msg, idx, arr) => {
+			if (
+				msg.role === 'tool' &&
+				idx < arr.length - 8 &&
+				typeof msg.content === 'string' &&
+				msg.content.length > 2000
+			) {
+				return {
+					...msg,
+					content: `${msg.content.slice(0, 2000)}\n... [older tool output compacted]`,
+				};
+			}
+			return msg;
+		});
+		this.conversationHistory = trimmed;
+	}
+
+	private getPreferredWorkspaceRoot(): string {
+		const activeDocUri = vscode.window.activeTextEditor?.document.uri;
+		if (activeDocUri) {
+			const folder = vscode.workspace.getWorkspaceFolder(activeDocUri);
+			if (folder) {
+				return folder.uri.fsPath;
+			}
+		}
+		const root = this.getWorkspaceCwd();
+		if (!root) {
+			throw new Error('请先打开一个 VS Code 工作区。');
+		}
+		return root;
+	}
+
+	private buildDefaultTaskContextRefs(): TaskContextRef[] {
+		const entries = this.turnContexts ?? this.editorContext.entries;
+		return entries.map((entry) => ({
+			kind: entry.type === 'selectedCode' ? 'selection' : 'file',
+			label: entry.title,
+			path: entry.fileName,
+			lineStart: entry.lineStart,
+			lineEnd: entry.lineEnd,
+			snapshot: entry.dirty || entry.type === 'selectedCode' ? entry.content : undefined,
+			source: 'vscode.editor',
+			dirtyEditorSnapshot: entry.dirty,
+		}));
+	}
+
+	private async explainTaskInChat(taskId: string): Promise<void> {
+		const task = this.taskManager.getTask(taskId);
+		if (!task) {
+			throw new Error(`找不到任务 ${taskId}`);
+		}
+		await this.sendMessage(
+			{
+				type: 'chat/send',
+				assistant: this.lastAssistant,
+				model: this.lastAssistantModel ?? '',
+				message: task.reviewOf
+					? `请查阅验收任务 ${taskId} 的审阅结论，以及原任务 ${task.reviewOf} 的派工单、diff 和命令结果。逐条说明验收条件通过、需要修订或待核实的情况。`
+					: `请基于真实证据解释任务 ${taskId}（目标：${task.brief.goal}）的改动结果：先调用 get_task、read_task_diff 和 read_verification，再分别说明实际改动、设计意图、验证命令结果以及仍待核实的部分。`,
+			},
+			true,
+		);
+	}
+
 	/**
 	 * 构建子代理共享上下文
 	 * @returns 子代理共享上下文
 	 * @description 构建子代理共享上下文，包含工作根目录、编辑器上下文、最近消息等。
 	 */
 	private buildSubAgentSharedContext(): SubAgentSharedContext {
+		const editorContext = (this.turnContexts ?? this.editorContext.entries).at(-1);
 		const recentMessages = this.chatMessages
 			.filter((message) => message.status !== 'error' && message.content.trim())
 			// 只允许添加最近 2 条消息，太多上下文不符合子代理是一个函数帧的设计理念
@@ -866,14 +1910,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 		return {
 			workspaceRoot: this.getWorkspaceCwd(),
-			editorContext: this.latestContextMessage
-				? {
-						title: this.latestContextMessage.title,
-						fileName: this.latestContextMessage.fileName,
-						language: this.latestContextMessage.language,
-						content: this.latestContextMessage.content,
-					}
-				: undefined,
+			editorContext,
 			recentMessages,
 		};
 	}
@@ -1064,7 +2101,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		// - 明确允许哪些资源被加载
 		// - 用 nonce + CSP 限制脚本来源，降低注入风险
 		return `<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 	<meta charset="UTF-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1137,18 +2174,12 @@ export function activate(context: vscode.ExtensionContext) {
 				return;
 			}
 
-			const document = editor.document;
-			// 只取当前选区文本，不发送整篇文件。
-			const content = document.getText(editor.selection);
-
-			await revealSidebar();
-			provider.postMessage({
-				type: 'selectedCode',
-				title: '选中代码',
-				fileName: document.fileName,
-				language: document.languageId,
-				content,
-			});
+			try {
+				provider.addEditorContext(editor.document, editor.selection);
+				await revealSidebar();
+			} catch (error) {
+				void vscode.window.showWarningMessage((error as Error).message);
+			}
 		},
 	);
 
@@ -1167,28 +2198,44 @@ export function activate(context: vscode.ExtensionContext) {
 				return;
 			}
 
-			const document = editor.document;
-
-			await revealSidebar();
-			// 当前文件命令会把整篇文件正文发送给侧边栏，用于后续对整文件做分析或处理。
-			provider.postMessage({
-				type: 'currentFile',
-				title: '当前文件',
-				fileName: document.fileName,
-				language: document.languageId,
-				content: document.getText(),
-			});
+			try {
+				provider.addEditorContext(editor.document);
+				await revealSidebar();
+			} catch (error) {
+				void vscode.window.showWarningMessage((error as Error).message);
+			}
 		},
 	);
 
 	context.subscriptions.push(
 		// 统一交给 subscriptions 托管，扩展卸载或停用时会自动释放这些资源。
 		vscode.window.registerWebviewViewProvider(CodeWizSidebarProvider.viewType, provider),
+		vscode.commands.registerCommand('codeWiz.openWorkbench', () => provider.openWorkbench()),
 		openSidebarCommand,
 		addSelectedCodeCommand,
 		addCurrentFileCommand,
 		openLogFolderCommand,
 	);
+}
+
+async function canonicalDocumentPath(uri: vscode.Uri): Promise<string> {
+	const filePath = uri.fsPath;
+	try {
+		// workspaceRoot 在创建 checkpoint 时已经 realpath；这里也规范化文档路径，
+		// 避免通过符号链接打开的 dirty buffer 逃过回退前的覆盖保护。
+		return await realpath(filePath);
+	} catch {
+		// 未落盘的新文件无法 realpath，但绝对路径仍足以判断其是否在工作区目录内。
+		return path.resolve(filePath);
+	}
+}
+
+function formatCheckpointFiles(files: string[]): string {
+	if (files.length === 0) {
+		return '无 Git 可见文件';
+	}
+	const visible = files.slice(0, 6);
+	return `${visible.join('、')}${files.length > visible.length ? ` 等 ${files.length} 个文件` : ''}`;
 }
 
 export function deactivate() {

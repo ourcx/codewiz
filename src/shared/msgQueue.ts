@@ -1,5 +1,14 @@
+import type { ExecutionPermissionMode } from './execution-permissions.js';
+import type { ChatAssistant, ChatParticipant, DiscussionRounds } from './agent-routing.js';
+
 // 消息队列
-export type MsgQueueItem = { message: string; model: string };
+export type MsgQueueItem = {
+	message: string;
+	participants: ChatParticipant[];
+	leadAgent?: ChatAssistant;
+	discussionRounds?: DiscussionRounds;
+	permissionMode?: ExecutionPermissionMode;
+};
 
 // 当前项目里没有引入 collections/queue，这里提供一个最小可用队列实现，
 // 供扩展侧按先进先出的顺序暂存消息。

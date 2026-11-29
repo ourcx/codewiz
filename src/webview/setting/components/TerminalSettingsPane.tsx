@@ -1,8 +1,14 @@
 import {
+	EXECUTION_PERMISSION_OPTIONS,
+	isExecutionPermissionMode,
+	resolveExecutionPermissionMode,
+} from '../../../shared/execution-permissions';
+import {
 	TERMINAL_ALLOW_OPTIONS,
 	TERMINAL_DENY_OPTIONS,
 	type TerminalSettings,
 } from '../../../integrations/llm/settings';
+import { SelectField } from '../../components/SelectField';
 import { TextInput } from '../../components/TextInput';
 import styles from '../style.module.css';
 
@@ -20,6 +26,8 @@ export function TerminalSettingsPane({ settings, onChange }: TerminalSettingsPan
 		onChange({ ...settings, [kind]: next });
 	};
 
+	const mode = resolveExecutionPermissionMode(settings.permissionMode);
+
 	return (
 		<div className={styles.settingsCard}>
 			<div className={styles.settingsSectionHeading}>
@@ -30,6 +38,68 @@ export function TerminalSettingsPane({ settings, onChange }: TerminalSettingsPan
 			</div>
 
 			<div className={styles.terminalSettingsList}>
+				<section className={styles.terminalSettingItem} aria-labelledby="terminal-sandbox-title">
+					<h3 id="terminal-sandbox-title" className={styles.fieldLabel}>
+						沙箱
+					</h3>
+					<SelectField
+						label="权限模式"
+						value={mode}
+						options={[...EXECUTION_PERMISSION_OPTIONS]}
+						onChange={(value) => {
+							if (isExecutionPermissionMode(value)) {
+								onChange({
+									...settings,
+									permissionMode: value,
+									sandboxEnabled: value !== 'full-access',
+								});
+							}
+						}}
+					/>
+					<p className={styles.helpText} role={mode === 'full-access' ? 'status' : undefined}>
+						{mode === 'ask' && 'Codex 可写工作区。写入外部位置或访问网络需要你批准。'}
+						{mode === 'auto-review' &&
+							'Codex 由内置审查器处理审批。内置终端自动放行可识别的只读命令。'}
+						{mode === 'full-access' &&
+							'Codex 可访问本机账户可访问的文件和网络。内置终端仍执行配置的拦截规则。'}
+					</p>
+					<p className={styles.helpText}>
+						单个参与者执行时使用所选权限。多人协作和独立验收保持只读。TraeX
+						后台在受限模式下按工作区权限执行。
+					</p>
+					{mode !== 'full-access' && (
+						<SelectField
+							label="内置终端网络"
+							value={settings.sandboxNetworkAccess}
+							options={[
+								{ value: 'deny', label: '禁止访问网络' },
+								{ value: 'allow', label: '允许访问网络' },
+							]}
+							onChange={(value) => {
+								onChange({
+									...settings,
+									sandboxNetworkAccess: value === 'allow' ? 'allow' : 'deny',
+								});
+							}}
+						/>
+					)}
+					{mode !== 'full-access' && (
+						<SelectField
+							label="子代理网络"
+							value={settings.subAgentNetworkAccess}
+							options={[
+								{ value: 'allow', label: '允许访问远程模型（推荐）' },
+								{ value: 'deny', label: '禁止访问网络' },
+							]}
+							onChange={(value) => {
+								onChange({
+									...settings,
+									subAgentNetworkAccess: value === 'deny' ? 'deny' : 'allow',
+								});
+							}}
+						/>
+					)}
+				</section>
 				<section className={styles.terminalSettingItem} aria-labelledby="terminal-runtime-title">
 					<h3 id="terminal-runtime-title" className={styles.fieldLabel}>
 						执行限制
@@ -75,7 +145,9 @@ export function TerminalSettingsPane({ settings, onChange }: TerminalSettingsPan
 					<h3 id="terminal-allow-title" className={styles.fieldLabel}>
 						允许的命令
 					</h3>
-					<p className={styles.fieldHint}>未勾选的命令会被命令守卫拦截。</p>
+					<p className={styles.fieldHint}>
+						勾选的命令可按当前权限模式运行，其余命令在受限模式下需要批准。
+					</p>
 					<div className={styles.terminalRuleGrid}>
 						{TERMINAL_ALLOW_OPTIONS.map((option) => (
 							<label key={option.value} className={styles.checkboxLabel}>

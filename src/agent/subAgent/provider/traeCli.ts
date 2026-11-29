@@ -5,8 +5,11 @@ import * as path from 'node:path';
 import { DEFAULT_TIMEOUT_MS } from '../../../integrations/constant.js';
 import {
 	DEFAULT_CODEWIZ_SETTINGS,
+	DEFAULT_TERMINAL_SETTINGS,
 	type CodeWizSettings,
+	type TerminalSettings,
 } from '../../../integrations/llm/settings.js';
+import { buildSandboxedLaunch } from '../../terminal/sandbox.js';
 import type {
 	SubAgentPermissionMode,
 	SubAgentProvider,
@@ -26,6 +29,8 @@ import {
 } from '../contract.js';
 import { enforceEvidenceProvenance, EvidenceLedger } from '../evidence.js';
 
+// TODO 目前这个子代理运行不起来，并且工具偏向使用子代理，这个很有错误
+
 /**
  * trae-cli 子代理提供器
  */
@@ -37,6 +42,10 @@ export class TraeCliSubAgentProvider implements SubAgentProvider {
 		private readonly getTimeoutMs: () => number = () => DEFAULT_TIMEOUT_MS,
 		private readonly getCodeWizSettings: () =>
 			Partial<CodeWizSettings> | Promise<Partial<CodeWizSettings>> = () => ({}),
+		// trae-cli 本身是可调用 Shell/工具的 Agent 进程，必须继承和 terminal_execute 相同的
+		// 本地沙箱开关与网络策略，不能因为它是“子代理”就绕过宿主侧防护。
+		private readonly getTerminalSettings: () =>
+			Partial<TerminalSettings> | Promise<Partial<TerminalSettings>> = () => ({}),
 	) {}
 
 	async run(request: SubAgentRunRequest): Promise<SubAgentRunResult> {
@@ -45,6 +54,11 @@ export class TraeCliSubAgentProvider implements SubAgentProvider {
 		const codewizSettings = {
 			...DEFAULT_CODEWIZ_SETTINGS,
 			...(await this.getCodeWizSettings()),
+		};
+		const terminalSettings = {
+			// 合并默认值用于兼容升级前持久化的旧配置，旧配置中没有 sandbox 字段。
+			...DEFAULT_TERMINAL_SETTINGS,
+			...(await this.getTerminalSettings()),
 		};
 		const prompt = [
 			buildSubAgentPrompt(request, {
@@ -78,6 +92,19 @@ export class TraeCliSubAgentProvider implements SubAgentProvider {
 				request.signal,
 				Math.max(30_000, codewizSettings.defaultTimeoutMs || this.getTimeoutMs()),
 				codewizSettings.maxOutputChars,
+				{
+					// OS 沙箱负责限制整个 trae-cli 进程树的写入和网络；CLI 自身的
+					// `--sandbox read-only` 只在 plan 模式作为额外一层语义约束。
+					enabled: terminalSettings.sandboxEnabled,
+					requireIsolation: Boolean(terminalSettings.permissionMode),
+					workspaceRoot,
+					// 子代理需要调用远程模型，不能继承 terminal_execute 的默认离线策略。
+					// 用户仍可在设置中单独关闭子代理网络，此时调用会被明确拒绝而不是静默裸跑。
+					networkAccess: terminalSettings.subAgentNetworkAccess,
+					// 结构化 schema 和最终报告位于该目录，必须加入可写白名单，
+					// 否则子代理执行成功也无法把结果交还给宿主。
+					tempRoot: path.dirname(reportFile),
+				},
 				(chunk) => {
 					request.onChunk?.(chunk);
 				},
@@ -138,6 +165,8 @@ function buildTraeExecArgs(
 		'sub_agent_planner_trae',
 	];
 	if (mode === 'plan') {
+		// 这是 trae-cli 自身的只读限制，和外层 Seatbelt/Bubblewrap 并行生效：
+		// 前者约束 Agent 工具语义，后者约束最终落到操作系统的真实进程行为。
 		args.push('--sandbox', 'read-only');
 	}
 	args.push(
@@ -168,6 +197,13 @@ function runTraeCli(
 	signal: AbortSignal,
 	timeoutMs: number,
 	maxOutputChars: number,
+	sandbox: {
+		enabled: boolean;
+		requireIsolation?: boolean;
+		workspaceRoot: string;
+		networkAccess: 'allow' | 'deny';
+		tempRoot: string;
+	},
 	onChunk: (chunk: string) => void,
 ): Promise<{ exitCode: number; timedOut: boolean; output: string }> {
 	return new Promise((resolve, reject) => {
@@ -176,9 +212,19 @@ function runTraeCli(
 			return;
 		}
 
-		const child = spawn(process.env.TRAE_CLI_PATH || 'trae-cli', args, {
+		// 不直接 spawn trae-cli。buildSandboxedLaunch 会把真实命令改写为：
+		// - macOS: sandbox-exec -p <profile> trae-cli ...
+		// - Linux: bwrap <mount/network policy> trae-cli ...
+		// 启用沙箱但后端不存在时会在这里抛错，禁止静默回退到宿主权限。
+		const launch = buildSandboxedLaunch(process.env.TRAE_CLI_PATH || 'trae-cli', args, sandbox);
+		const child = spawn(launch.executable, launch.args, {
 			cwd,
-			env: buildSubAgentEnv(),
+			env: {
+				...buildSubAgentEnv(),
+				// 把 CLI 自己创建的缓存、socket 和 lock 引导到已授权临时目录，
+				// 避免它尝试写系统默认 TMPDIR 之外的路径而被沙箱拒绝。
+				TMPDIR: sandbox.tempRoot,
+			},
 			stdio: ['pipe', 'pipe', 'pipe'],
 		});
 		let output = '';

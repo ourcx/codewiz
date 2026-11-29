@@ -7,4 +7,7 @@ export * from './registry.js';
 export * from './loop.js';
 export * from './providers/builtin.js';
 export * from './terminal/index.js';
+export * from './sandbox/workspaceFiles.js';
 export * from './subAgent/index.js';
+export * from './tasks/index.js';
+export * from './executors/codex/index.js';

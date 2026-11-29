@@ -1,11 +1,13 @@
 import type { JSONSchema, LLMTool } from '../chat/basics/tool.js';
+import type { WorkspaceFileSandbox } from './sandbox/workspaceFiles.js';
 
 // 统一的工具分类，主要给上层做筛选、审批和后续埋点用。
 /**
  * 工具分类
  * @description 工具分类，主要给上层做筛选、审批和后续埋点用。
  */
-export type AgentToolCategory = 'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp' | 'sub_agent';
+export type AgentToolCategory =
+	'builtin' | 'skill' | 'rag' | 'terminal' | 'mcp' | 'sub_agent' | 'task';
 /**
  * 工具副作用
  * @description 工具副作用，主要给上层做筛选、审批和后续埋点用。
@@ -25,6 +27,8 @@ export type AgentToolApproval = 'never' | 'once' | 'always';
 // - userId / metadata：用于审计、鉴权或透传上下文
 export interface ToolCtx {
 	signal: AbortSignal;
+	// 普通读写工具必须通过该 broker 访问工作区，禁止在 handler 内直接调用 node:fs。
+	workspace?: WorkspaceFileSandbox;
 	stream?: (chunk: string) => void;
 	model?: string;
 	userId?: string;

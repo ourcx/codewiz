@@ -11,6 +11,9 @@
 		"Other"
 	],
 	"main": "./dist/extension.js",
+	"activationEvents": [
+		"onWebviewPanel:codeWiz.workbench"
+	],
 	"contributes": {
 		"viewsContainers": {
 			"activitybar": [
@@ -32,6 +35,10 @@
 			]
 		},
 		"commands": [
+			{
+				"command": "codeWiz.openWorkbench",
+				"title": "CodeWiz: 打开工作台"
+			},
 			{
 				"command": "codeWiz.openSidebar",
 				"title": "打开 codeWiz"

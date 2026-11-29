@@ -25,7 +25,13 @@ export function LogoMark({ className }: IconProps) {
 export function PlusIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+			<path
+				d="M10 4v12M4 10h12"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				strokeLinecap="round"
+			/>
 		</svg>
 	);
 }
@@ -41,7 +47,13 @@ export function HistoryIcon({ className }: IconProps) {
 				strokeLinecap="round"
 				strokeLinejoin="round"
 			/>
-			<path d="M10 6.3V10l2.7 1.8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+			<path
+				d="M10 6.3V10l2.7 1.8"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				strokeLinecap="round"
+			/>
 		</svg>
 	);
 }
@@ -64,7 +76,13 @@ export function SettingsIcon({ className }: IconProps) {
 export function ChevronDownIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<path d="m5.5 7.5 4.5 4.7 4.5-4.7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+			<path
+				d="m5.5 7.5 4.5 4.7 4.5-4.7"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				strokeLinecap="round"
+			/>
 		</svg>
 	);
 }
@@ -72,8 +90,23 @@ export function ChevronDownIcon({ className }: IconProps) {
 export function ContextIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<rect x="3" y="4" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-			<path d="M6.3 7.2h7.4M6.3 10h7.4M6.3 12.8h4.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+			<rect
+				x="3"
+				y="4"
+				width="14"
+				height="12"
+				rx="2.5"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+			/>
+			<path
+				d="M6.3 7.2h7.4M6.3 10h7.4M6.3 12.8h4.8"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+				strokeLinecap="round"
+			/>
 		</svg>
 	);
 }
@@ -81,8 +114,19 @@ export function ContextIcon({ className }: IconProps) {
 export function FileIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<path d="M6 2.8h5.2l3 3V16a1.8 1.8 0 0 1-1.8 1.8H6A1.8 1.8 0 0 1 4.2 16V4.6A1.8 1.8 0 0 1 6 2.8Z" fill="none" stroke="currentColor" strokeWidth="1.5" />
-			<path d="M11.2 2.8v3h3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+			<path
+				d="M6 2.8h5.2l3 3V16a1.8 1.8 0 0 1-1.8 1.8H6A1.8 1.8 0 0 1 4.2 16V4.6A1.8 1.8 0 0 1 6 2.8Z"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+			/>
+			<path
+				d="M11.2 2.8v3h3"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+				strokeLinecap="round"
+			/>
 		</svg>
 	);
 }
@@ -90,9 +134,25 @@ export function FileIcon({ className }: IconProps) {
 export function ImageIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<rect x="3" y="4" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+			<rect
+				x="3"
+				y="4"
+				width="14"
+				height="12"
+				rx="2.5"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+			/>
 			<circle cx="7.2" cy="8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.5" />
-			<path d="m5 13.5 3.3-3.2 2.3 2.2 1.8-1.7 2.6 2.7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+			<path
+				d="m5 13.5 3.3-3.2 2.3 2.2 1.8-1.7 2.6 2.7"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
 		</svg>
 	);
 }
@@ -100,7 +160,13 @@ export function ImageIcon({ className }: IconProps) {
 export function CommandIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<path d="M5.5 8.5a2 2 0 1 1 0-4h1.7v11H5.5a2 2 0 1 1 0-4h9a2 2 0 1 1 0 4h-1.7v-11h1.7a2 2 0 1 1 0 4h-9Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+			<path
+				d="M5.5 8.5a2 2 0 1 1 0-4h1.7v11H5.5a2 2 0 1 1 0-4h9a2 2 0 1 1 0 4h-1.7v-11h1.7a2 2 0 1 1 0 4h-9Z"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.4"
+				strokeLinejoin="round"
+			/>
 		</svg>
 	);
 }
@@ -108,7 +174,46 @@ export function CommandIcon({ className }: IconProps) {
 export function SendIcon({ className }: IconProps) {
 	return (
 		<svg className={className} viewBox="0 0 20 20" aria-hidden="true">
-			<path d="M3 16.4 17 10 3 3.6l1.6 5.1L11 10l-6.4 1.3L3 16.4Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+			<path
+				d="M3 16.4 17 10 3 3.6l1.6 5.1L11 10l-6.4 1.3L3 16.4Z"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+				strokeLinejoin="round"
+			/>
+		</svg>
+	);
+}
+export function ShieldIcon({ className }: IconProps) {
+	return (
+		<svg
+			className={className}
+			viewBox="0 0 20 20"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			aria-hidden="true"
+		>
+			<path
+				d="M10 2.8 16 5v4.3c0 3.4-2.2 5.9-6 7.9-3.8-2-6-4.5-6-7.9V5l6-2.2Z"
+				strokeLinejoin="round"
+			/>
+			<path d="m7.4 9.8 1.7 1.7 3.5-3.5" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+export function SummaryIcon({ className }: IconProps) {
+	return (
+		<svg
+			className={className}
+			viewBox="0 0 20 20"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			aria-hidden="true"
+		>
+			<path d="M4 5h12M4 10h12M4 15h7" strokeLinecap="round" />
 		</svg>
 	);
 }

@@ -2,12 +2,14 @@ import { createRequire } from 'node:module';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type * as nodePty from 'node-pty';
+import { buildSandboxedLaunch, type TerminalSandboxPolicy } from './sandbox.js';
 
 export interface RunOpts {
 	cwd: string;
 	timeoutMs: number;
 	maxBytes: number;
 	maxLines: number;
+	sandbox?: TerminalSandboxPolicy;
 	signal?: AbortSignal;
 	onChunk: (data: string) => void;
 }
@@ -17,6 +19,8 @@ export interface RunResult {
 	exitCode: number;
 	timedOut: boolean;
 	truncated: boolean;
+	sandboxBackend?: 'none' | 'seatbelt' | 'bubblewrap';
+	sandboxWarning?: string;
 }
 
 const ANSI = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
@@ -81,9 +85,16 @@ export async function run(command: string, opts: RunOpts): Promise<RunResult> {
 	const pty = await loadPty();
 	const spawnEnv = buildSpawnEnv();
 	const { shell, args } = resolveShell(command);
+	// 沙箱通过“改写最终 executable + argv”实现，而不是在 Shell 文本前拼字符串：
+	// 这样命令内容不会参与 wrapper 参数解析，也能保证 PTY 和 child_process fallback
+	// 使用完全相同的 Seatbelt/Bubblewrap 策略。
+	const launch = opts.sandbox
+		? buildSandboxedLaunch(shell, args, opts.sandbox)
+		: { executable: shell, args, backend: 'none' as const };
 
 	try {
-		return await runWithPty(pty, shell, args, opts, spawnEnv);
+		const result = await runWithPty(pty, launch.executable, launch.args, opts, spawnEnv);
+		return { ...result, sandboxBackend: launch.backend, sandboxWarning: launch.warning };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 
@@ -91,15 +102,28 @@ export async function run(command: string, opts: RunOpts): Promise<RunResult> {
 		// 这里自动回退到 child_process：
 		// - 保住 terminal_execute 的可用性；
 		// - 同时不放弃 liveOutput 的流式体验。
-		// 只要 fallback 成功，用户无需感知底层是否用了 PTY。
+		// 只要 fallback 成功，用户无需感知底层是否用了 PTY。这里回退的只是进程 IO 实现，
+		// executable/args 仍使用上面已经生成的沙箱 wrapper，不能回退成裸 shell。
 		if (!message.includes('posix_spawnp failed')) {
-			throw new Error(`failed to spawn terminal shell "${shell}" in "${opts.cwd}": ${message}`);
+			throw new Error(
+				`failed to spawn terminal shell "${launch.executable}" in "${opts.cwd}": ${message}`,
+			);
 		}
 
-		return runWithChildProcess(shell, args, opts, spawnEnv);
+		const result = await runWithChildProcess(launch.executable, launch.args, opts, spawnEnv);
+		return { ...result, sandboxBackend: launch.backend, sandboxWarning: launch.warning };
 	}
 }
 
+/**
+ * 使用 PTY 执行命令。
+ * @param pty PTY 模块
+ * @param shell 要启动的命令
+ * @param args 命令参数
+ * @param opts 执行选项
+ * @param spawnEnv 环境变量
+ * @returns 执行结果
+ */
 async function runWithPty(
 	pty: PtyModule,
 	shell: string,
@@ -410,6 +434,7 @@ function buildSpawnEnv(): Record<string, string> {
 		PATH: env.PATH?.trim() ? env.PATH : DEFAULT_PATH,
 		TERM: env.TERM?.trim() ? env.TERM : 'xterm-256color',
 		LANG: env.LANG?.trim() ? env.LANG : 'en_US.UTF-8',
+		GIT_OPTIONAL_LOCKS: '0',
 	};
 
 	// 这些变量会影响 shell 启动和 git 行为，但值通常较短、较稳定，适合保留。

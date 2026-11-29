@@ -1,18 +1,14 @@
+import type { AgentModelCatalogs } from '../../shared/agent-routing.js';
 import type { LLMConfigurationViewModel, LLMSettings } from '../../integrations/llm';
 
 export type SettingsPageProps = {
 	viewModel: LLMConfigurationViewModel;
+	agentModels: AgentModelCatalogs;
 	onSave: (settings: LLMSettings) => void;
 };
 
 export type SettingsTab =
 	'api' | 'codewiz' | 'select' | 'subagent' | 'terminal' | 'tools' | 'about';
-
-export type SettingsSwitchShellProps = {
-	activeTab: SettingsTab;
-	onTabChange: (tab: SettingsTab) => void;
-	children: React.ReactNode;
-};
 
 export const CUSTOM_MODEL_OPTION_VALUE = '__custom_model__';
 

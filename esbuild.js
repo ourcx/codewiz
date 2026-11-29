@@ -57,10 +57,24 @@ async function main() {
 		}),
 		esbuild.context({
 			...sharedOptions,
+			entryPoints: ['src/agent/tasks/serviceMain.ts'],
+			format: 'cjs',
+			platform: 'node',
+			outfile: 'dist/task-service.js',
+		}),
+		esbuild.context({
+			...sharedOptions,
 			entryPoints: ['src/webview/main.tsx'],
 			format: 'iife',
 			platform: 'browser',
 			outfile: 'dist/webview/main.js',
+		}),
+		esbuild.context({
+			...sharedOptions,
+			entryPoints: ['src/webview/workbench/main.tsx'],
+			format: 'iife',
+			platform: 'browser',
+			outfile: 'dist/webview/workbench.js',
 		}),
 	]);
 

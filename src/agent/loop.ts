@@ -5,6 +5,7 @@ import type { LLMToolChoice } from '../chat/basics/tool.js';
 import type { AnyAgentTool, ToolCtx } from './tool.js';
 import type { ToolRegistry } from './registry.js';
 import type { LLMUsage } from '../chat/index.js';
+import type { WorkspaceFileSandbox } from './sandbox/workspaceFiles.js';
 
 // runAgent 的入参是“单次 agent 会话”的配置。
 // 注意这里接收的是已经构造好的 messages，而不是 userInput，
@@ -12,7 +13,9 @@ import type { LLMUsage } from '../chat/index.js';
 export interface RunAgentOptions {
 	model: string;
 	messages: LLMMessage[];
-	maxSteps?: number;
+	// number 表示显式步数预算；null 表示不限制模型/工具循环次数。
+	// 主 AI 使用 null，子流程只有在确实需要预算截断时才传数字。
+	maxSteps?: number | null;
 	temperature?: number;
 	topP?: number;
 	maxTokens?: number;
@@ -20,6 +23,7 @@ export interface RunAgentOptions {
 	toolChoice?: LLMToolChoice;
 	signal?: AbortSignal;
 	metadata?: Record<string, unknown>;
+	workspace?: WorkspaceFileSandbox;
 	userId?: string;
 	toolTimeoutMs?: number;
 	maxToolResultChars?: number;
@@ -61,18 +65,23 @@ export async function runAgent(
 	options: RunAgentOptions,
 ): Promise<RunAgentResult> {
 	const messages = [...options.messages];
-	const maxSteps = options.maxSteps ?? 8;
+	const maxSteps = options.maxSteps === null ? undefined : (options.maxSteps ?? 15);
 	const approvedOnce = new Set<string>();
 	const baseSignal = options.signal ?? new AbortController().signal;
 	const toolTimeoutMs = options.toolTimeoutMs ?? 60_000;
 	const maxToolResultChars = options.maxToolResultChars ?? 20_000;
 	let lastAssistantText = '';
 	let stoppedByTokenLimit = false;
+	// 连续相同失败签名计数，用于发现 maxSteps:null 场景下的死循环（doom loop）。
+	let lastFailureSignature = '';
+	let consecutiveSameFailure = 0;
 
 	// 一个 step 表示“一次 LLM 调用 + 可能的一批 tool 执行”。
 	// 如果工具执行后还需要模型继续总结，就会进入下一轮 step。
-	for (let step = 0; step < maxSteps; step++) {
+	let step = 0;
+	while (maxSteps === undefined || step < maxSteps) {
 		// 每轮重新从 registry 取 tools，后续动态 MCP / skill provider 刷新后可以自然生效。
+		// TODO mcp
 		const tools = registry.toolsFor();
 		const completedToolCalls: LLMToolCall[] = [];
 		let assistantText = '';
@@ -148,50 +157,66 @@ export async function runAgent(
 			};
 		}
 
-		// 这里先按顺序执行，便于先把链路跑通；后续可以对无副作用工具并行化。
-		for (const toolCall of completedToolCalls) {
+		// 如果本轮所有工具调用都是无需审批的只读/无副作用工具，并行执行以缩短等待时间；
+		// 涉及写入、破坏性或需要用户审批的工具保持串行执行。
+		const canRunInParallel =
+			completedToolCalls.length > 1 &&
+			completedToolCalls.every((toolCall) => {
+				const resolved = registry.resolve(toolCall.name);
+				if (!resolved) {
+					return false;
+				}
+				const isReadOnly = resolved.sideEffect === 'none' || resolved.sideEffect === 'read';
+				const needsApproval =
+					resolved.approval === 'always' ||
+					(resolved.approval === 'once' && !approvedOnce.has(resolved.name));
+				return isReadOnly && !needsApproval;
+			});
+
+		const executeSingleToolCall = async (toolCall: LLMToolCall): Promise<LLMMessage> => {
 			// 第三段：根据模型给出的 tool name 找到内部完整版 AgentTool。
 			// 如果找不到，也要回填一个 tool 结果，让模型有机会修正工具名或换方案。
 			const tool = registry.resolve(toolCall.name);
 			if (!tool) {
-				messages.push({
+				return {
 					role: 'tool',
 					toolCallId: toolCall.id,
 					content: stringifyToolResult({
 						error: `tool_not_found: ${toolCall.name}`,
 						retryable: false,
 					}),
-				});
-				continue;
+				};
 			}
 
 			const args = parseToolArguments(toolCall.arguments);
 			// 审批策略在 agent 层判断，不交给 LLM 决定。
-			// 真实 destructive/write 工具后续应该接 VS Code UI 让用户确认。
+			// sideEffect 是宿主运行时的安全事实，不能由工具提供方通过 approval:'never' 降级。
 			const requiresApproval =
-				tool.approval === 'always' || (tool.approval === 'once' && !approvedOnce.has(tool.name));
+				tool.sideEffect === 'write' ||
+				tool.sideEffect === 'destructive' ||
+				tool.approval === 'always' ||
+				(tool.approval === 'once' && !approvedOnce.has(tool.name));
 			// 先把工具调用通知出去，让 UI 能在审批前就展示“AI 想调用什么工具”。
 			options.onToolCall?.(tool, args, toolCall.id, requiresApproval);
 			if (requiresApproval) {
 				const approved = (await options.onToolStart?.(tool, args, toolCall.id)) ?? false;
 				if (!approved) {
-					messages.push({
+					return {
 						role: 'tool',
 						toolCallId: toolCall.id,
 						content: stringifyToolResult({
 							error: 'user_denied',
 							retryable: false,
 						}),
-					});
-					continue;
+					};
 				}
 				approvedOnce.add(tool.name);
 			}
 
 			// ToolCtx 是工具和外界交互的唯一通道。
-			// handler 可以通过 stream 把运行日志发出去，但不直接碰 webview。
 			const ctx: ToolCtx = {
 				signal: baseSignal,
+				workspace: options.workspace,
 				model: options.model,
 				userId: options.userId,
 				metadata: options.metadata,
@@ -201,34 +226,68 @@ export async function runAgent(
 			};
 
 			let result: unknown;
+			let failed = false;
 			try {
-				// handler 执行结果不会直接展示给 LLM 原始无限长内容，
-				// 后面会统一走 truncateForLlm 做长度保护。
 				result = await withTimeout(runToolHandler(tool, args, ctx), toolTimeoutMs, baseSignal);
+				failed = isRecord(result) && Boolean(result.error);
 			} catch (error) {
-				// 工具失败不要直接打断整个 agent。
-				// 回填 error 结构给 LLM，让它决定是否换参数重试。
+				failed = true;
 				result = {
 					error: error instanceof Error ? error.message : String(error),
 					retryable: false,
 				};
 			}
 
+			if (failed) {
+				const signature = `${tool.name}:${JSON.stringify(args)}`;
+				if (signature === lastFailureSignature) {
+					consecutiveSameFailure += 1;
+				} else {
+					lastFailureSignature = signature;
+					consecutiveSameFailure = 1;
+				}
+				if (consecutiveSameFailure >= 3 && isRecord(result)) {
+					result = {
+						...result,
+						doomLoopDetected: true,
+						guidance:
+							'同一工具调用已连续失败 3 次，请停止重复尝试相同参数，向用户说明阻塞原因或换一种思路。',
+					};
+				}
+			} else {
+				lastFailureSignature = '';
+				consecutiveSameFailure = 0;
+			}
+
 			options.onToolResult?.(tool, result, toolCall.id);
-			// 第四段：把工具执行结果作为 role:'tool' 消息塞回 messages。
-			// 下一轮 streamChat 会带上这些结果，模型才能继续推理或生成最终回复。
-			messages.push({
+			return {
 				role: 'tool',
 				toolCallId: toolCall.id,
 				content: stringifyToolResult(truncateForLlm(result, maxToolResultChars)),
-			});
-		}
+			};
+		};
+
+		const toolResultMessages = canRunInParallel
+			? await Promise.all(completedToolCalls.map((toolCall) => executeSingleToolCall(toolCall)))
+			: await (async () => {
+					const results: LLMMessage[] = [];
+					for (const toolCall of completedToolCalls) {
+						results.push(await executeSingleToolCall(toolCall));
+					}
+					return results;
+				})();
+
+		messages.push(...toolResultMessages);
+		step += 1;
 	}
 
+	// 只有显式配置了数字上限时才能到达这里；maxSteps:null 的主 AI
+	// 会持续运行，直到模型不再调用工具、用户取消、请求失败或其它资源上限触发。
+	const exhaustedSteps = maxSteps ?? step;
 	if (options.returnOnStepLimit) {
 		return {
 			messages,
-			steps: maxSteps,
+			steps: exhaustedSteps,
 			lastAssistantText,
 			stoppedByStepLimit: true,
 			stoppedByTokenLimit,

@@ -1,17 +1,14 @@
 :global(body) {
 	margin: 0;
+	/* Webview 自带左右留白，侧栏内容的边距由 .page 统一控制。 */
+	padding: 0;
 	font-family: var(--vscode-font-family);
 	color: var(--vscode-foreground);
-	background: #111;
+	background: var(--vscode-sideBar-background, #111);
 }
 
 :global(*) {
 	box-sizing: border-box;
-	scrollbar-width: none;
-}
-
-:global(*::-webkit-scrollbar) {
-	display: none;
 }
 
 :global(button),
@@ -29,69 +26,79 @@
 }
 
 .page {
-	--composer-safe-area: 280px;
-	height: 100vh;
-	padding: 0 16px;
-	color: var(--vscode-foreground);
-	background: #111;
+	--surface: var(--vscode-editorWidget-background, #191c22);
+	--border: var(--vscode-panel-border, #353941);
+	--muted: var(--vscode-descriptionForeground, #a4adbb);
+	--accent: var(--vscode-textLink-foreground, #8bbcff);
+	--hover: var(--vscode-list-hoverBackground, #232a35);
+	--focus: var(--vscode-focusBorder, #6da7fc);
+	height: 100%;
+	padding: 0 clamp(8px, 3vw, 18px);
+	color: var(--vscode-foreground, #e6eaf2);
+	background: var(--vscode-sideBar-background, #11151b);
 }
 
 .pageShell {
+	display: flex;
+	flex-direction: column;
 	height: 100%;
 	max-width: 880px;
-	margin: 0;
+	margin: 0 auto;
 }
 
 .fixedTop,
 .fixedBottom {
-	position: fixed;
-	left: 16px;
-	right: 16px;
-	margin: 0;
-	background: #111;
+	flex: none;
 }
 
 .fixedTop {
-	top: 0;
-	max-width: 880px;
+	border-bottom: 1px solid var(--border);
 }
 
 .fixedBottom {
-	bottom: 0;
-	max-width: 980px;
 	padding: 8px 0 10px;
 }
 
-.mainViewport {
-	height: 100%;
-	padding: 72px 0 var(--composer-safe-area);
-	display: flex;
-	align-items: flex-start;
-	justify-content: center;
-	overflow-y: auto;
-	scrollbar-width: none;
+.mainViewport,
+.taskViewport {
+	flex: 1 1 0;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: var(--vscode-scrollbarSlider-background, #7777) transparent;
 }
 
-.mainViewport::-webkit-scrollbar {
+.mainViewport {
+	display: flex;
+	justify-content: center;
+	padding: 16px 0 8px;
+}
+
+.mainViewport[hidden] {
 	display: none;
 }
 
+.taskViewport {
+	padding: 16px 0 12px;
+}
 .mainViewportChat {
-	padding-top: 36px;
+	padding-top: 12px;
 }
 
 .settingsViewport {
-	height: 100%;
-	padding: 24px 0;
-	overflow-y: auto;
+	flex: 1 1 0;
+	min-height: 0;
 }
 
 .mainContent {
 	display: flex;
 	flex-direction: column;
-	gap: 25px;
+	gap: 16px;
 	width: 100%;
 	max-width: 680px;
+	min-width: 0;
+	align-self: flex-start;
 	margin: auto 0;
 }
 
@@ -102,34 +109,90 @@
 .topBar {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
-	gap: 8px;
+	justify-content: space-between;
+	gap: 4px;
+	min-height: 46px;
 }
 
-.toolbar {
-	margin-left: auto;
+.topBarActions {
+	display: flex;
+	gap: 4px;
+}
+
+.contextCountButton {
+	align-self: flex-start;
+	padding: 3px 6px;
+	border: 0;
+	border-radius: 4px;
+	color: var(--muted);
+	background: transparent;
+	cursor: pointer;
+}
+
+.contextCountButton:hover {
+	background: var(--hover);
+	color: var(--vscode-foreground);
+}
+
+.workspaceNav {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-	justify-content: flex-end;
+	gap: 4px;
 }
 
+.navButton,
 .toolbarButton {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	padding: 6px 10px;
-	border: none;
-	border-radius: 6px;
+	justify-content: center;
+	gap: 6px;
+	min-height: 28px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: 4px;
 	background: transparent;
-	color: var(--vscode-foreground);
+	color: var(--muted);
 	cursor: pointer;
-	transition: background 120ms ease;
 }
 
+.navButton[aria-pressed='true'],
+.navButton[aria-expanded='true'],
+.navButton:hover,
 .toolbarButton:hover {
-	background: rgba(255, 255, 255, 0.08);
+	color: var(--vscode-foreground);
+	background: var(--hover);
+}
+
+.navButton[aria-pressed='true'] {
+	font-weight: 600;
+	box-shadow: inset 0 -1px var(--muted);
+}
+
+.navCount {
+	min-width: 17px;
+	padding: 1px 4px;
+	border-radius: 4px;
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+	text-align: center;
+	font-size: 10px;
+	font-weight: 600;
+}
+
+.navCount[data-attention='true'] {
+	color: var(--vscode-editorWarning-foreground, #d8ab62);
+	background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.page button:focus-visible,
+.page summary:focus-visible {
+	outline: 1px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.page button:disabled {
+	opacity: 0.48;
+	cursor: not-allowed;
 }
 
 .toolbarIcon {
@@ -143,45 +206,36 @@
 	flex-direction: column;
 	align-items: center;
 	text-align: center;
-	gap: 50px;
+	gap: 10px;
 	padding: 0;
 }
 
 .heroLogoWrap {
 	display: grid;
 	place-items: center;
-	width: 64px;
-	height: 64px;
-	border-radius: 8px;
-	background: #151515;
+	width: 44px;
+	height: 44px;
+	border-radius: 4px;
+	background: var(--surface);
 }
 
 .heroLogo {
-	width: 38px;
-	height: 38px;
-	filter: grayscale(1);
-}
-
-.heroEyebrow {
-	margin: 0;
-	font-size: 11px;
-	letter-spacing: 0.14em;
-	text-transform: uppercase;
-	color: rgba(255, 255, 255, 0.48);
+	width: 28px;
+	height: 28px;
 }
 
 .heroTitle {
 	margin: 0;
 	font-size: clamp(22px, 3.2vw, 28px);
 	line-height: 1.2;
-	color: #fff;
+	color: inherit;
 }
 
-.heroDescription {
+.heroTextBlock p {
 	margin: 0;
 	font-size: 12px;
 	line-height: 1.55;
-	color: rgba(255, 255, 255, 0.62);
+	color: var(--muted);
 }
 
 .composerSection {
@@ -208,10 +262,10 @@
 	align-items: flex-start;
 	gap: 4px;
 	width: 100%;
-	padding: 8px 12px 10px;
-	border: none;
-	border-radius: 8px;
-	background: #171717;
+	padding: 9px 11px;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--surface);
 	color: inherit;
 	text-align: left;
 	cursor: pointer;
@@ -219,65 +273,131 @@
 }
 
 .quickActionButton:hover {
-	background: #1d1d1d;
+	background: var(--hover);
 }
 
 .quickActionTitle {
 	font-size: 14px;
-	font-weight: 400;
-	color: #fff;
+	font-weight: 600;
+	color: inherit;
 }
 
 .quickActionDescription {
 	font-size: 11px;
 	line-height: 1.45;
-	color: rgba(255, 255, 255, 0.6);
-}
-
-.contextCard {
-	padding: 10px 12px;
-	border-radius: 8px;
-	background: #151515;
-}
-
-.contextMeta {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-	margin-bottom: 8px;
-}
-
-.contextBadge {
-	padding: 2px 6px;
-	border-radius: 6px;
-	background: #202020;
-	color: #fff;
-	font-size: 11px;
-	font-weight: 500;
-}
-
-.contextMetaText {
-	font-size: 11px;
-	color: rgba(255, 255, 255, 0.54);
-}
-
-.contextSummary,
-.contextEmpty {
-	margin: 0;
-	font-size: 11px;
-	line-height: 1.5;
-	color: rgba(255, 255, 255, 0.7);
+	color: var(--muted);
 }
 
 .errorBanner {
 	margin: 0;
 	padding: 10px 12px;
-	border-radius: 8px;
+	border-radius: 4px;
 	background: rgba(255, 107, 107, 0.12);
 	color: #ffb4b4;
 	font-size: 12px;
 	line-height: 1.5;
+}
+
+.checkpointTurn {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 42px;
+	padding: 6px 8px 6px 4px;
+	border-top: 1px solid rgba(255, 255, 255, 0.07);
+	border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+	background: transparent;
+}
+
+.checkpointTurnReady:hover {
+	background: rgba(255, 255, 255, 0.025);
+}
+
+.checkpointTurnUnavailable {
+	opacity: 0.72;
+}
+
+.checkpointRailIcon {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	flex: none;
+	border-radius: 4px;
+	color: #7fb594;
+	background: rgba(91, 156, 115, 0.12);
+}
+
+.checkpointIcon,
+.checkpointRestoreIcon {
+	width: 14px;
+	height: 14px;
+}
+
+.checkpointContent {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.checkpointHeading {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+}
+
+.checkpointTime {
+	flex: none;
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+	color: rgba(255, 255, 255, 0.38);
+}
+
+.checkpointLabel {
+	min-width: 0;
+	overflow: hidden;
+	font-size: 12px;
+	font-weight: 600;
+	color: rgba(255, 255, 255, 0.82);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.checkpointDetail {
+	overflow: hidden;
+	font-size: 10px;
+	color: rgba(255, 255, 255, 0.43);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.checkpointRestoreButton {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	flex: none;
+	padding: 0 8px;
+	border: 1px solid rgba(127, 181, 148, 0.28);
+	border-radius: 4px;
+	background: rgba(91, 156, 115, 0.08);
+	color: #9ac9ac;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.checkpointRestoreButton:hover:not(:disabled) {
+	border-color: rgba(127, 181, 148, 0.5);
+	background: rgba(91, 156, 115, 0.16);
+}
+
+.checkpointRestoreButton:disabled {
+	cursor: not-allowed;
+	opacity: 0.42;
 }
 
 .toolPanel {
@@ -285,7 +405,7 @@
 	flex-direction: column;
 	gap: 12px;
 	padding: 12px;
-	border-radius: 12px;
+	border-radius: 4px;
 	background: #151515;
 }
 
@@ -339,7 +459,7 @@
 
 .toolChip {
 	padding: 1px 6px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.06);
 	font-size: 11px;
 	color: rgba(210, 218, 232, 0.62);
@@ -380,7 +500,7 @@
 	max-height: 320px;
 	margin: 2px 0 8px 12px;
 	overflow: auto;
-	border-radius: 8px;
+	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.045);
 	scrollbar-width: none;
 }
@@ -425,7 +545,7 @@
 	flex-direction: column;
 	gap: 8px;
 	padding: 12px;
-	border-radius: 10px;
+	border-radius: 4px;
 	background: #151515;
 }
 
@@ -472,7 +592,7 @@
 .messageModel,
 .messageStreaming {
 	padding: 2px 6px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.06);
 }
 
@@ -534,7 +654,7 @@
 	flex-direction: column;
 	gap: 20px;
 	padding: 18px;
-	border-radius: 14px;
+	border-radius: 4px;
 	background: #151515;
 }
 
@@ -586,7 +706,7 @@
 	width: 100%;
 	padding: 10px 12px;
 	border: 1px solid rgba(255, 255, 255, 0.08);
-	border-radius: 10px;
+	border-radius: 4px;
 	background: #1c1c1c;
 	color: var(--vscode-foreground);
 	outline: none;
@@ -638,7 +758,7 @@
 	align-items: center;
 	justify-content: center;
 	padding: 8px 14px;
-	border-radius: 8px;
+	border-radius: 4px;
 	border: none;
 	cursor: pointer;
 	font-size: 13px;
@@ -660,15 +780,8 @@
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	border-radius: 10px;
+	border-radius: 4px;
 	background: #141414;
-}
-
-.composerToolbar {
-	display: flex;
-	flex-wrap: nowrap;
-	gap: 10px;
-	align-items: center;
 }
 
 .selectField {
@@ -778,7 +891,7 @@
 	width: 100%;
 	padding: 7px 8px;
 	border: none;
-	border-radius: 7px;
+	border-radius: 4px;
 	background: transparent;
 	color: rgba(255, 255, 255, 0.72);
 	text-align: left;
@@ -800,7 +913,7 @@
 	flex-direction: column;
 	gap: 6px;
 	padding: 8px 8px 6px;
-	border-radius: 8px;
+	border-radius: 4px;
 	background: #181818;
 }
 
@@ -824,7 +937,7 @@
 	flex-direction: column;
 	gap: 8px;
 	padding: 8px 10px;
-	border-radius: 8px;
+	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.03);
 }
 
@@ -867,7 +980,7 @@
 	justify-content: center;
 	width: 16px;
 	height: 16px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.08);
 	color: #fff;
 	flex: none;
@@ -893,37 +1006,6 @@
 	flex-wrap: nowrap;
 }
 
-.shortcutRow {
-	display: flex;
-	flex-wrap: nowrap;
-	gap: 8px;
-	overflow-x: auto;
-	scrollbar-width: none;
-}
-
-.shortcutRow::-webkit-scrollbar {
-	display: none;
-}
-
-.shortcutIconButton {
-	display: inline-flex;
-	justify-content: center;
-	align-items: center;
-	width: 30px;
-	height: 30px;
-	padding: 0;
-	border: none;
-	border-radius: 6px;
-	background: transparent;
-	color: rgba(255, 255, 255, 0.72);
-	cursor: pointer;
-}
-
-.shortcutIconButton:hover {
-	background: #242424;
-	color: #fff;
-}
-
 .shortcutIcon {
 	width: 15px;
 	height: 15px;
@@ -935,7 +1017,7 @@
 	gap: 8px;
 	padding: 6px 10px;
 	border: none;
-	border-radius: 6px;
+	border-radius: 4px;
 	background: #f0f0f0;
 	color: #111;
 	cursor: pointer;
@@ -952,110 +1034,621 @@
 	height: 16px;
 }
 
-@media (max-width: 640px) {
-	.page {
-		--composer-safe-area: 300px;
-	}
-
-	.page,
-	.fixedTop,
-	.fixedBottom {
-		padding-left: 12px;
-		padding-right: 12px;
-	}
-
-	.topBar {
-		justify-content: flex-end;
-	}
-
-	.toolbar {
-		margin-left: auto;
-		justify-content: flex-end;
-	}
-
-	.mainViewport {
-		padding-top: 104px;
-		padding-bottom: var(--composer-safe-area);
-		align-items: flex-start;
-	}
-
-	.mainViewportChat {
-		padding-top: 44px;
-	}
-
-	.composerToolbar {
-		gap: 8px;
-	}
-
-	.selectFieldCompact {
-		flex-basis: 144px;
-	}
-
-	.composerTextarea {
-		font-size: 15px;
-	}
-
-	.composerFooter {
-		gap: 6px;
-	}
+.taskCardList {
+	display: grid;
+	gap: 12px;
+	width: 100%;
+	max-width: 680px;
+	margin: 0 auto;
 }
 
-@media (max-width: 480px) {
-	.page {
-		--composer-safe-area: 320px;
-	}
+.taskPageHeading {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	color: var(--muted);
+	font-size: 11px;
+}
 
-	.fixedTop {
-		padding-top: 12px;
-		padding-bottom: 8px;
-	}
+.taskPageHeading h1 {
+	margin: 0;
+	color: var(--vscode-foreground);
+	font-size: 17px;
+}
 
-	.fixedBottom {
-		padding-top: 6px;
-		padding-bottom: 8px;
-	}
+.taskCard,
+.emptyTasks {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--surface);
+	overflow-wrap: anywhere;
+}
 
-	.mainViewport {
-		padding-top: 96px;
-		padding-bottom: var(--composer-safe-area);
-	}
+.emptyTasks p {
+	margin: 0;
+	color: var(--muted);
+}
 
-	.mainViewportChat {
-		padding-top: 40px;
-	}
+.emptyTasks button {
+	justify-self: start;
+}
 
-	.selectFieldCompact {
-		flex-basis: 132px;
-	}
+.taskCard[data-tone='active'] {
+	--status: var(--accent);
+}
+.taskCard[data-tone='warning'] {
+	--status: var(--vscode-editorWarning-foreground, #d8ab62);
+}
+.taskCard[data-tone='success'] {
+	--status: var(--vscode-testing-iconPassed, #68c6a3);
+}
+.taskCard[data-tone='error'] {
+	--status: var(--vscode-errorForeground, #f68989);
+}
+.taskCard[data-tone='neutral'] {
+	--status: var(--muted);
+}
 
-	.selectValue {
-		font-size: 12px;
-	}
+.taskCardHeader,
+.taskEvidenceSummary,
+.taskCardActions,
+.taskCardTabs,
+.taskApprovalActions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
 
-	.composerShell {
-		padding: 7px;
-	}
+.taskCardHeader {
+	justify-content: space-between;
+}
 
-	.composerBody {
-		padding: 7px 7px 6px;
-	}
+.taskCardType {
+	font-weight: 600;
+	color: var(--muted);
+}
 
-	.composerTextarea {
-		font-size: 14px;
-		min-height: 72px;
-	}
+.taskCardBadge {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 7px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--status) 12%, transparent);
+	color: var(--status);
+	font-size: 11px;
+	font-weight: 600;
+}
 
-	.shortcutIconButton {
-		width: 28px;
-		height: 28px;
-	}
+.taskCardBadge::before {
+	content: '';
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: currentColor;
+}
 
-	.sendButton {
-		gap: 6px;
-		padding: 6px 9px;
-	}
+.taskCardGoal {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.45;
+	font-weight: 600;
+}
 
-	.sendButton span {
-		font-size: 12px;
-	}
+.taskCardError,
+.taskCardActivity,
+.taskDetailText {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--muted);
+}
+
+.taskCardError {
+	color: var(--vscode-errorForeground, #f68989);
+}
+
+.taskApprovalItem {
+	display: grid;
+	gap: 7px;
+	padding: 9px;
+	border: 1px solid color-mix(in srgb, var(--status) 45%, var(--border));
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--status) 6%, transparent);
+}
+
+.taskApprovalItem > strong {
+	color: var(--status);
+}
+
+.taskApprovalItem p {
+	margin: 0;
+}
+
+.taskApprovalTarget {
+	padding: 6px;
+	border-radius: 4px;
+	background: var(--vscode-editor-background, #12161c);
+	white-space: pre-wrap;
+}
+
+.taskEvidenceSummary {
+	gap: 6px 12px;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.taskCard .primaryButton,
+.taskCard .secondaryButton {
+	padding: 4px 8px;
+	min-height: 27px;
+	font-size: 12px;
+}
+
+.taskCardTabs {
+	gap: 2px;
+	padding-top: 5px;
+	border-top: 1px solid var(--border);
+}
+
+.taskCardDetails {
+	display: grid;
+	gap: 11px;
+	padding-top: 3px;
+}
+
+.taskCardDetails[hidden] {
+	display: none;
+}
+
+.taskDetailSection {
+	display: grid;
+	gap: 5px;
+}
+
+.taskDetailSection h3 {
+	margin: 0;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.taskDetailList {
+	margin: 0;
+	padding-left: 16px;
+	font-size: 12px;
+	line-height: 1.55;
+}
+
+.taskDetailList li + li {
+	margin-top: 4px;
+}
+
+.taskDetailList small,
+.taskPath,
+.evidenceList small {
+	display: block;
+	color: var(--muted);
+}
+
+.evidenceList {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.evidenceList li {
+	padding: 6px 8px;
+	border-radius: 4px;
+	background: var(--vscode-editor-background, #12161c);
+}
+
+.evidenceList [data-command-status='failed'] small {
+	color: var(--vscode-errorForeground, #f68989);
+}
+
+.messageBubble {
+	border: 1px solid var(--border);
+	background: var(--surface);
+	min-width: 0;
+}
+
+.messageBubbleUser {
+	background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.messageMeta {
+	color: var(--muted);
+}
+.messageRole,
+.messageText {
+	color: inherit;
+}
+.messageContentUser,
+.messageContentAssistant {
+	padding: 0;
+}
+
+.composerShell {
+	gap: 7px;
+	border: 1px solid var(--border);
+	background: var(--surface);
+}
+
+.composerBody {
+	background: transparent;
+}
+
+.composerTextarea {
+	min-height: 0;
+	font-size: 13px;
+	scrollbar-width: thin;
+}
+
+.composerTextarea::placeholder {
+	color: var(--muted);
+}
+
+.contextAddButton,
+.contextRemoveButton {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	padding: 4px 5px;
+	border: 0;
+	border-radius: 4px;
+	color: var(--muted);
+	background: transparent;
+	cursor: pointer;
+}
+
+.contextAddButton {
+	flex: none;
+}
+
+.contextAddButton:hover,
+.contextRemoveButton:hover {
+	color: var(--vscode-foreground);
+	background: var(--hover);
+}
+
+.composerContext {
+	display: flex;
+	align-items: flex-start;
+	padding: 2px 5px;
+	gap: 4px;
+	border-radius: 4px;
+	background: var(--hover);
+}
+
+.composerContext details {
+	flex: 1;
+	min-width: 0;
+}
+
+.composerContext summary {
+	padding: 4px 0;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.composerContext strong {
+	margin-left: 6px;
+	color: var(--vscode-foreground);
+}
+
+.composerContext pre {
+	max-height: 85px;
+	margin: 0 0 5px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--vscode-foreground);
+}
+
+.contextRemoveButton {
+	font-size: 15px;
+	line-height: 1;
+}
+
+.primaryButton,
+.sendButton {
+	background: var(--vscode-button-background, #2f75b9);
+	color: var(--vscode-button-foreground, #fff);
+}
+
+.primaryButton:hover:enabled,
+.sendButton:hover:enabled {
+	background: var(--vscode-button-hoverBackground, #3886ca);
+}
+
+.secondaryButton {
+	background: var(--vscode-button-secondaryBackground, #283243);
+	color: var(--vscode-button-secondaryForeground, #d9e3ef);
+}
+
+.secondaryButton:hover:enabled {
+	background: var(--vscode-button-secondaryHoverBackground, #344257);
+}
+
+/* 输入区沿用编辑器工具栏的中性色，聚焦时只提示边界。 */
+.composerShell {
+	background: var(--vscode-sideBar-background, #181b20);
+}
+
+.composerFooter .sendButton {
+	margin-left: auto;
+	background: transparent;
+	color: var(--vscode-foreground);
+	border: 1px solid var(--border);
+}
+
+.composerFooter .sendButton:hover:enabled {
+	background: var(--hover);
+}
+
+.messageBubbleUser {
+	background: var(--surface);
+}
+
+.composerFooter {
+	position: relative;
+	justify-content: flex-start;
+	gap: 5px;
+}
+
+.routeTools {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+
+.routeTool {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	flex: none;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+
+.routeTool:hover,
+.routeTool[aria-expanded='true'] {
+	border-color: var(--border);
+	background: var(--hover);
+	color: var(--vscode-foreground);
+}
+
+.routePopover {
+	position: absolute;
+	z-index: 2;
+	inset-inline: 0;
+	bottom: calc(100% + 7px);
+	display: grid;
+	gap: 6px;
+	max-height: min(61vh, 390px);
+	overflow: auto;
+	padding: 8px;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--surface);
+}
+
+.routeChoices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	min-width: 0;
+}
+
+.routeChoices > span {
+	width: 100%;
+	padding: 3px 4px;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.routeOption {
+	min-width: 0;
+	padding: 4px 6px;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	text-align: left;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.routeOption:hover,
+.routeOption[aria-pressed='true'] {
+	border-color: var(--border);
+	background: var(--hover);
+}
+
+.routeModel {
+	width: auto;
+	min-width: 26px;
+	padding-inline: 4px;
+}
+
+.routeModel {
+	flex: 0 1 auto;
+}
+
+.routeTool svg {
+	flex: none;
+}
+
+.routeTool span {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: 11px;
+}
+
+.routeTool[data-full-access='true'] {
+	color: var(--vscode-editorWarning-foreground, #c79b66);
+}
+
+.composerFooter > button {
+	flex: none;
+}
+
+.participantPicker {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	min-height: 0;
+	min-width: 0;
+	max-height: min(55vh, 335px);
+}
+
+.pickerHeader,
+.pickerFooter {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 6px 12px;
+	padding: 8px;
+}
+
+.pickerHeader {
+	border-bottom: 1px solid var(--border);
+}
+
+.pickerHeader > span,
+.pickerFooter > span:last-child {
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.pickerRows,
+.peerMode {
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--vscode-scrollbarSlider-background, #7777) transparent;
+	padding-block: 4px;
+}
+
+.participantRow {
+	display: grid;
+	grid-template-columns: minmax(78px, 0.8fr) minmax(0, 1.2fr);
+	align-items: center;
+}
+
+.participantToggle,
+.participantModel,
+.modelChoice,
+.pickerFooter,
+.pickerNav {
+	min-height: 28px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	cursor: pointer;
+	text-align: left;
+}
+
+.participantToggle,
+.participantModel {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	min-width: 0;
+}
+
+.participantToggle > span {
+	width: 13px;
+	flex: none;
+	color: var(--vscode-textLink-foreground, #82a8d1);
+}
+
+.participantToggle:hover,
+.participantModel:hover,
+.modelChoice:hover,
+.modelChoice[aria-pressed='true'],
+.pickerFooter:hover,
+.pickerNav:hover {
+	background: var(--hover);
+}
+
+.participantModel {
+	justify-content: space-between;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.participantModel > span:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.modelChoice {
+	display: block;
+	width: 100%;
+	overflow-wrap: anywhere;
+}
+
+.pickerFooter {
+	border-top: 1px solid var(--border);
+	border-radius: 0;
+}
+
+.peerMode {
+	display: grid;
+	gap: 12px;
+	padding: 8px;
+}
+
+.sidebarReaderSummary {
+	display: grid;
+	gap: 7px;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+}
+
+.sidebarReaderSummary strong {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+
+.sidebarReaderSummary > span {
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.sidebarReaderSummary > div {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
 }

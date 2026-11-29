@@ -1,3 +1,10 @@
+import type { ExecutionPermissionMode } from '../../shared/execution-permissions.js';
+import type {
+	ChatAssistant,
+	ChatParticipant,
+	DiscussionRounds,
+} from '../../shared/agent-routing.js';
+import type { WorkbenchTab } from '../../shared/workbench.js';
 import React from 'react';
 
 import {
@@ -39,6 +46,8 @@ function createFallbackState(): WebviewState {
 			pendingApprovals: [],
 			executions: [],
 		},
+		tasks: [],
+		checkpoints: [],
 		llm: {
 			settings: {
 				providerId: 'anthropic',
@@ -134,6 +143,27 @@ export function useExtensionMessage() {
 		vscodeApi?.postMessage(message);
 	}, []);
 
+	const sendChat = React.useCallback(
+		(
+			message: string,
+			participants: ChatParticipant[],
+			permissionMode?: ExecutionPermissionMode,
+			leadAgent?: ChatAssistant,
+			discussionRounds?: DiscussionRounds,
+		) => {
+			postMessage({
+				type: 'chat/send',
+				message,
+				model: participants[0]?.model ?? '',
+				participants,
+				leadAgent,
+				discussionRounds,
+				permissionMode,
+			});
+		},
+		[postMessage],
+	);
+
 	return {
 		state,
 		error,
@@ -154,9 +184,24 @@ export function useExtensionMessage() {
 			// Webview 没有文件系统，结构化埋点统一转发到扩展侧落盘。
 			postMessage({ type: 'telemetry/event', name, props });
 		},
-		sendChat(message: string, model: string) {
-			// 聊天发送也只表达“我要发什么”，真正请求 LLM、维护流式状态都交给扩展侧。
-			postMessage({ type: 'chat/send', message, model });
+		sendChat,
+		addEditorContext() {
+			postMessage({ type: 'context/add-editor' });
+		},
+		clearEditorContext() {
+			postMessage({ type: 'context/clear' });
+		},
+		removeEditorContext(id: string) {
+			postMessage({ type: 'context/remove', id });
+		},
+		consumeComposerDraft(id: string) {
+			postMessage({ type: 'composer/draft-consumed', id });
+		},
+		openWorkbench(tab?: WorkbenchTab) {
+			postMessage({ type: 'workbench/open', tab });
+		},
+		concludeDiscussion() {
+			postMessage({ type: 'chat/conclude' });
 		},
 		stopChat() {
 			// 停止生成直接通知扩展侧中止 AbortController，对前端来说不需要感知 src/chat 的取消细节。
@@ -169,6 +214,28 @@ export function useExtensionMessage() {
 		denyToolCall(requestId: string) {
 			// webview 不直接改本地工具状态，而是交给扩展侧统一更新 pending/execution 两份状态。
 			postMessage({ type: 'tool/approval-response', requestId, approved: false });
+		},
+		rollbackCheckpoint(checkpointId: string) {
+			// 回滚检查点也只表达“我要回滚到哪个”，真正的请求 LLM、维护流式状态都交给扩展侧。
+			postMessage({ type: 'checkpoint/rollback', checkpointId });
+		},
+		cancelTask(taskId: string) {
+			postMessage({ type: 'task/cancel', taskId });
+		},
+		respondTaskApproval(taskId: string, approvalId: string, approved: boolean) {
+			postMessage({ type: 'task/approval-response', taskId, approvalId, approved });
+		},
+		reconcileTask(taskId: string) {
+			postMessage({ type: 'task/reconcile', taskId });
+		},
+		reviewTask(taskId: string) {
+			postMessage({ type: 'task/review', taskId });
+		},
+		explainTask(taskId: string) {
+			postMessage({ type: 'task/explain', taskId });
+		},
+		openTaskDiff(taskId: string) {
+			postMessage({ type: 'task/open-diff', taskId });
 		},
 	};
 }

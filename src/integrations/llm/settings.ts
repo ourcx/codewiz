@@ -1,3 +1,12 @@
+import {
+	resolveExecutionPermissionMode,
+	type ExecutionPermissionMode,
+} from '../../shared/execution-permissions.js';
+import {
+	DEFAULT_AGENT_ROUTING,
+	isTaskBackend,
+	type AgentDefaults,
+} from '../../shared/agent-routing.js';
 import type { ModelCapabilities, ModelConfig } from '../../chat/config/modelConfig.js';
 import {
 	ModelProviderType,
@@ -52,6 +61,7 @@ export type ProviderPreset = {
  * 设置相关
  */
 export interface LLMSettings {
+	agentDefaults?: AgentDefaults;
 	providerId: ProviderPresetId;
 	// 这里仍然保留 protocol，原因是最终构造 ProviderConfig 时需要它；
 	// 但它来自 provider 预设，不是用户在设置页里手动切换的字段。
@@ -78,8 +88,6 @@ export interface CodeWizSettings {
 	enable: boolean;
 	// 埋点级别
 	telemetryLevel: TelemetryLevel;
-	// 主 AI 子代理最多允许的模型循环步数
-	subAgentMaxSteps: number;
 	// 子代理默认超时时间
 	defaultTimeoutMs: number;
 	// 子代理最大输出字符数
@@ -96,8 +104,15 @@ export interface CodeWizSettings {
  * 终端配置
  */
 export interface TerminalSettings {
+	permissionMode?: ExecutionPermissionMode;
 	allow: string[];
 	deny: string[];
+	// 是否把终端命令放入操作系统沙箱。启用后缺少可用后端时会拒绝执行。
+	sandboxEnabled: boolean;
+	// terminal_execute 的网络策略。deny 用于离线构建和本地检查。
+	sandboxNetworkAccess: 'allow' | 'deny';
+	// trae-cli 子代理的网络策略独立于终端命令；远程模型调用默认必须保留出站能力。
+	subAgentNetworkAccess: 'allow' | 'deny';
 	shellIntegrationTimeoutSeconds: number;
 	subAgentTimeoutSeconds: number;
 	outputLimitLines: number;
@@ -131,6 +146,10 @@ export const TERMINAL_DENY_OPTIONS = [
 	{ value: 'sudo', label: 'sudo 提权' },
 	{ value: 'dev-redirection', label: '重定向到 /dev' },
 	{ value: 'git-force-push', label: 'git 强制推送' },
+	{ value: 'git-hard-reset', label: 'git hard reset' },
+	{ value: 'git-clean', label: 'git clean' },
+	{ value: 'git-history-rewrite', label: 'git 历史重写' },
+	{ value: 'git-delete', label: 'git 删除分支或远端引用' },
 ] as const;
 
 /**
@@ -139,7 +158,10 @@ export const TERMINAL_DENY_OPTIONS = [
 export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 	allow: TERMINAL_ALLOW_OPTIONS.map((option) => option.value),
 	deny: TERMINAL_DENY_OPTIONS.map((option) => option.value),
-	shellIntegrationTimeoutSeconds: 4,
+	sandboxEnabled: true,
+	sandboxNetworkAccess: 'deny',
+	subAgentNetworkAccess: 'allow',
+	shellIntegrationTimeoutSeconds: 60,
 	subAgentTimeoutSeconds: 600,
 	outputLimitLines: 500,
 	customDenyCommand: '',
@@ -151,7 +173,6 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 export const DEFAULT_CODEWIZ_SETTINGS: CodeWizSettings = {
 	enable: false,
 	telemetryLevel: 'metrics',
-	subAgentMaxSteps: 12,
 	defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
 	maxOutputChars: MAX_OUTPUT_CHARS,
 	maxContextChars: MAX_CONTEXT_CHARS,
@@ -169,7 +190,7 @@ export interface LLMConfigurationViewModel {
 	modelOptions: ChoiceOption[];
 }
 const DEFAULT_LLM_TIMEOUT_MS = 60_000;
-const DEFAULT_PROVIDER_ID = 'anthropic';
+const DEFAULT_PROVIDER_ID = 'google';
 export const DEFAULT_PROVIDER_CONFIG_ID = 'codewiz-primary-provider';
 
 // 这里集中维护设置页可选的 provider 预设。
@@ -426,8 +447,21 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		? input.baseUrl?.trim() || provider.defaultBaseUrl
 		: provider.defaultBaseUrl;
 	const terminalSettings = input.terminalSettings ?? DEFAULT_TERMINAL_SETTINGS;
+	const permissionMode = resolveExecutionPermissionMode(terminalSettings.permissionMode);
 
 	return {
+		agentDefaults: {
+			assistant:
+				isTaskBackend(input.agentDefaults?.assistant) ||
+				input.agentDefaults?.assistant === 'configured'
+					? input.agentDefaults.assistant
+					: DEFAULT_AGENT_ROUTING.assistant,
+			execution:
+				isTaskBackend(input.agentDefaults?.execution) || input.agentDefaults?.execution === 'self'
+					? input.agentDefaults.execution
+					: DEFAULT_AGENT_ROUTING.execution,
+			models: input.agentDefaults?.models ?? {},
+		},
 		providerId: provider.id,
 		protocol,
 		model: selectedModel?.value ?? model,
@@ -439,6 +473,11 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		terminalSettings: {
 			allow: [...terminalSettings.allow],
 			deny: [...terminalSettings.deny],
+			permissionMode,
+			// 同步旧字段，兼容仍读取 sandboxEnabled 的执行端。
+			sandboxEnabled: permissionMode !== 'full-access',
+			sandboxNetworkAccess: terminalSettings.sandboxNetworkAccess === 'allow' ? 'allow' : 'deny',
+			subAgentNetworkAccess: terminalSettings.subAgentNetworkAccess === 'deny' ? 'deny' : 'allow',
 			shellIntegrationTimeoutSeconds:
 				terminalSettings.shellIntegrationTimeoutSeconds > 0
 					? terminalSettings.shellIntegrationTimeoutSeconds
@@ -456,12 +495,6 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		codewizSettings: {
 			...DEFAULT_CODEWIZ_SETTINGS,
 			...(input.codewizSettings ?? {}),
-			subAgentMaxSteps: normalizeInteger(
-				input.codewizSettings?.subAgentMaxSteps,
-				DEFAULT_CODEWIZ_SETTINGS.subAgentMaxSteps,
-				1,
-				32,
-			),
 			defaultTimeoutMs: normalizeInteger(
 				input.codewizSettings?.defaultTimeoutMs,
 				DEFAULT_CODEWIZ_SETTINGS.defaultTimeoutMs,

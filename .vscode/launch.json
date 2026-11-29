@@ -9,13 +9,16 @@
 			"name": "Run Extension",
 			"type": "extensionHost",
 			"request": "launch",
+			// F5 只附加到扩展宿主，避免 Webview 或子进程的短生命周期触发其它调试扩展清理会话。
+			"debugWebviews": false,
+			"autoAttachChildProcesses": false,
 			"args": [
-				"--extensionDevelopmentPath=${workspaceFolder}"
+				"--extensionDevelopmentPath=${workspaceFolder}",
+				"--disable-extensions",
+				"${workspaceFolder}/.vscode/codewiz-development.code-workspace"
 			],
-			"outFiles": [
-				"${workspaceFolder}/dist/**/*.js"
-			],
-			"preLaunchTask": "${defaultBuildTask}"
+			"outFiles": ["${workspaceFolder}/dist/**/*.js"],
+			"preLaunchTask": "build: extension"
 		}
 	]
 }

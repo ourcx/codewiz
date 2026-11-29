@@ -53,24 +53,6 @@ export function SubAgentSettingsPane({
 						/>
 					</FormField>
 
-					<FormField
-						label="主 AI 子代理最大步数"
-						description="控制 main-ai 子代理最多执行几轮“模型调用 + 工具调用”。"
-					>
-						<TextInput
-							type="number"
-							min={1}
-							max={32}
-							value={codewizSettings.subAgentMaxSteps}
-							onChange={(value) => {
-								onCodeWizChange({
-									...codewizSettings,
-									subAgentMaxSteps: Number(value) || 12,
-								});
-							}}
-						/>
-					</FormField>
-
 					{/* 子代理最大输出字符数 */}
 					<FormField label="子代理最大输出字符数" description="控制 sub_agent 最大输出字符数。">
 						<TextInput

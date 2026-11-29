@@ -1,0 +1,445 @@
+:global(html),
+:global(body),
+:global(#root) {
+	height: 100%;
+}
+
+:global(body) {
+	margin: 0;
+	padding: 0;
+	font: var(--vscode-font-size, 13px)/1.5 var(--vscode-font-family, system-ui);
+	color: var(--vscode-editor-foreground, #ddd);
+	background: var(--vscode-editor-background, #1e1e1e);
+}
+
+.workbench {
+	--border: var(--vscode-panel-border, #383838);
+	--muted: var(--vscode-descriptionForeground, #aaa);
+	--hover: var(--vscode-list-hoverBackground, #292929);
+	--selected: var(--vscode-list-inactiveSelectionBackground, #292929);
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-width: 0;
+}
+
+.workbench * {
+	box-sizing: border-box;
+}
+.workbench h1,
+.workbench h2,
+.workbench h3,
+.workbench p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.workbench h1 {
+	font-size: 16px;
+	font-weight: 600;
+}
+.workbench h2 {
+	font-size: 15px;
+	font-weight: 600;
+}
+.workbench h3 {
+	font-size: 13px;
+	font-weight: 600;
+}
+.workbench button,
+.workbench select {
+	font: inherit;
+	color: inherit;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: transparent;
+	padding: 4px 8px;
+	cursor: pointer;
+}
+.workbench button:hover {
+	background: var(--hover);
+}
+.workbench :focus-visible {
+	outline: 1px solid var(--vscode-focusBorder, #8baaca);
+	outline-offset: -1px;
+}
+.workbench select {
+	background: var(--vscode-dropdown-background, #252525);
+	color: var(--vscode-dropdown-foreground, inherit);
+	max-width: 100%;
+}
+
+.header {
+	flex: none;
+	padding: 14px clamp(12px, 2vw, 26px) 8px;
+	border-bottom: 1px solid var(--border);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 24px;
+}
+.tabs,
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.tabs button {
+	border-color: transparent;
+	color: var(--muted);
+}
+.tabs button[aria-pressed='true'] {
+	color: inherit;
+	border-color: var(--border);
+	background: var(--selected);
+}
+
+.viewport {
+	flex: 1 1 0;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: var(--vscode-scrollbarSlider-background, #7777) transparent;
+}
+
+.split {
+	display: grid;
+	grid-template-columns: clamp(175px, 28%, 285px) minmax(0, 1fr);
+	min-height: 100%;
+}
+.recordList {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 10px;
+	min-width: 0;
+	border-right: 1px solid var(--border);
+}
+.recordList .record {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	padding: 8px;
+	text-align: left;
+	border-color: transparent;
+}
+.recordList .record[aria-pressed='true'] {
+	background: var(--selected);
+}
+.recordTitle,
+.recordMeta {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.meta,
+.recordMeta,
+.events time,
+.status {
+	font-size: 12px;
+	color: var(--muted);
+}
+.status {
+	white-space: nowrap;
+}
+.status[data-status='error'],
+.status[data-status='failed'] {
+	color: var(--vscode-errorForeground, #de8181);
+}
+.status[data-status='pending_approval'],
+.status[data-status='awaiting_approval'] {
+	color: var(--vscode-editorWarning-foreground, #cdb071);
+}
+
+.detail,
+.context {
+	display: grid;
+	align-content: start;
+	gap: 14px;
+	min-width: 0;
+	padding: 16px clamp(12px, 2vw, 26px) 24px;
+}
+.detailHeading {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.section,
+.outputSection {
+	display: grid;
+	gap: 8px;
+}
+.section + .section {
+	border-top: 1px solid var(--border);
+	padding-top: 14px;
+}
+.row {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px 16px;
+	flex-wrap: wrap;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+.row strong {
+	overflow-wrap: anywhere;
+	font-weight: 500;
+}
+.row > div:first-child {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.row details {
+	flex: 1 1 150px;
+	min-width: 0;
+}
+.row details p,
+.workbench details pre {
+	margin-top: 6px;
+}
+.workbench summary {
+	cursor: pointer;
+}
+.workbench pre {
+	margin: 0;
+	padding: 10px 12px;
+	max-height: 55vh;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-family: var(--vscode-editor-font-family, monospace);
+	background: var(--vscode-textCodeBlock-background, #252525);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+}
+.notice,
+.errorBar {
+	border: 1px solid var(--border);
+	padding: 8px 10px;
+	display: grid;
+	gap: 8px;
+}
+.error,
+.errorBar {
+	color: var(--vscode-errorForeground, #de8181);
+}
+.errorBar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	overflow-wrap: anywhere;
+}
+.viewport .empty {
+	color: var(--muted);
+	padding: 22px clamp(12px, 2vw, 26px);
+}
+.detail .empty {
+	padding: 0;
+}
+.events {
+	display: grid;
+	gap: 0;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.events li {
+	display: grid;
+	grid-template-columns: 65px minmax(0, 1fr);
+	gap: 8px;
+	padding: 7px 0;
+	border-bottom: 1px solid var(--border);
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 570px) {
+	.split {
+		grid-template-columns: minmax(0, 1fr);
+		align-content: start;
+	}
+	.recordList {
+		max-height: 32vh;
+		overflow: auto;
+		border-right: 0;
+		border-bottom: 1px solid var(--border);
+	}
+}
+
+.sessionEmpty {
+	padding: 26px clamp(12px, 3vw, 32px);
+}
+
+.sessionEmpty .empty {
+	padding: 6px 0 0;
+}
+
+.sessionDetail {
+	gap: 18px;
+	width: 100%;
+	max-width: 900px;
+	margin-inline: auto;
+}
+
+.sessionRequest {
+	display: grid;
+	gap: 6px;
+	padding: 4px 0 14px;
+	border-bottom: 1px solid var(--border);
+}
+
+.sessionRequest h2 {
+	white-space: pre-wrap;
+	font-size: 17px;
+}
+
+.sessionReply,
+.sessionTool {
+	display: grid;
+	gap: 7px;
+	min-width: 0;
+}
+
+.sessionReply p {
+	white-space: pre-wrap;
+	line-height: 1.65;
+}
+
+.sessionReply[data-response-status='error'] {
+	color: var(--vscode-errorForeground, #de8181);
+}
+
+.sessionProcess {
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+}
+
+.sessionProcess > summary {
+	cursor: pointer;
+}
+
+.sessionProcess > div {
+	display: grid;
+	gap: 12px;
+	padding-block: 12px 4px;
+}
+
+.sessionTaskAttention {
+	display: grid;
+	gap: 6px;
+	flex-basis: 100%;
+	min-width: 0;
+}
+
+@media (min-width: 571px) {
+	.sessionSplit {
+		height: 100%;
+		min-height: 0;
+	}
+
+	.sessionSplit > nav,
+	.sessionDetail {
+		min-height: 0;
+		overflow: auto;
+	}
+}
+
+.capabilityForm,
+.capabilityForm label {
+	display: grid;
+	gap: 8px;
+	min-width: 0;
+}
+
+.capabilityForm textarea {
+	resize: vertical;
+	width: 100%;
+	padding: 8px;
+	color: var(--vscode-input-foreground, inherit);
+	background: var(--vscode-input-background, transparent);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	font: inherit;
+}
+
+.sessionEmpty > button {
+	margin-top: 8px;
+}
+
+.capabilitySources {
+	padding: 10px clamp(12px, 2vw, 26px);
+	border-bottom: 1px solid var(--border);
+}
+
+.inventory {
+	width: 100%;
+	max-width: 1100px;
+	padding: 18px clamp(12px, 2vw, 26px);
+	display: grid;
+	gap: 14px;
+}
+
+.inventorySettings {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr));
+	gap: 10px 20px;
+	margin: 0;
+	padding: 10px 0;
+	border-block: 1px solid var(--border);
+}
+
+.inventorySettings dt {
+	color: var(--muted);
+	font-size: 0.9em;
+}
+
+.inventorySettings dd {
+	margin: 2px 0 0;
+	overflow-wrap: anywhere;
+}
+
+.inventoryControls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.inventoryControls input {
+	max-width: 100%;
+}
+
+.inventoryList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border-top: 1px solid var(--border);
+}
+
+.inventoryList li {
+	display: grid;
+	grid-template-columns: 48px minmax(0, 1fr) minmax(0, auto);
+	align-items: start;
+	gap: 8px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 440px) {
+	.inventoryList li {
+		grid-template-columns: 42px minmax(0, 1fr);
+	}
+
+	.inventoryList li > :last-child {
+		grid-column: 2;
+	}
+}

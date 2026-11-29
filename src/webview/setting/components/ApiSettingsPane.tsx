@@ -13,7 +13,7 @@ export function ApiSettingsPane({ viewModel, settings, onChange }: ApiSettingsPa
 	React.useEffect(() => {
 		// 扩展侧下发新配置后，自定义模型这个 UI 模式也要跟着重置。
 		setUseCustomModel(false);
-	}, [viewModel]);
+	}, [viewModel.settings.providerId, viewModel.settings.model]);
 
 	const providerMeta =
 		viewModel.providers.find((provider) => provider.id === settings.providerId) ??
@@ -40,7 +40,7 @@ export function ApiSettingsPane({ viewModel, settings, onChange }: ApiSettingsPa
 					API 配置
 				</h2>
 				<p className={styles.settingsSectionDescription}>
-					当前 LLM 的实现统一走 `src/chat`，这里配置 provider、模型和请求地址即可。
+					在这里配置 Gemini 或兼容 API 的密钥和请求地址。Codex 与 TraeX 使用各自的 CLI。
 				</p>
 			</div>
 

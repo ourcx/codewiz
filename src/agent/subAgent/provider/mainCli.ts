@@ -24,6 +24,7 @@ import {
 } from '../contract.js';
 import { enforceEvidenceProvenance, EvidenceLedger } from '../evidence.js';
 import type { AnyAgentTool } from '../../tool.js';
+import { WorkspaceFileSandbox } from '../../sandbox/workspaceFiles.js';
 import type { SubAgentProvider, SubAgentRunRequest, SubAgentRunResult } from '../types.js';
 
 /**
@@ -44,12 +45,12 @@ export class MainAiSubAgentProvider implements SubAgentProvider {
 
 	async run(request: SubAgentRunRequest): Promise<SubAgentRunResult> {
 		const workspaceRoot = request.sharedContext.workspaceRoot ?? process.cwd();
+		const workspaceSandbox = await WorkspaceFileSandbox.create(workspaceRoot);
 		const baseSettings = await this.getLLMSettings();
 		const settings = normalizeLLMSettings({
 			...baseSettings,
 			model: request.model ?? request.sharedContext.model ?? baseSettings.model,
 		});
-		const maxSteps = settings.codewizSettings.subAgentMaxSteps;
 		const textLimits = getTextLimits(settings);
 		const evidenceLedger = new EvidenceLedger(request);
 
@@ -91,87 +92,78 @@ export class MainAiSubAgentProvider implements SubAgentProvider {
 
 		request.signal.addEventListener('abort', abortFromParent, { once: true });
 		try {
-			const initialMessages = buildMainAiSubAgentMessages(request, maxSteps, textLimits);
-			const explorationBudget = Math.max(0, maxSteps - 1);
-			let messages = initialMessages;
-			let stoppedByStepLimit = false;
-			let stoppedByTokenLimit = false;
-
-			if (explorationBudget > 0) {
-				const exploration = await runAgent(client, this.buildChildToolRegistry(), {
-					model: settings.model,
-					messages: initialMessages,
-					signal: abortController.signal,
-					metadata: {
-						source: 'codeWiz.subAgent.main-ai.explore',
-						chatId,
-						permissionMode: request.permissionMode,
-						workspaceRoot,
-						subAgentDepth: request.recursionDepth ?? 1,
-					},
-					maxSteps: explorationBudget,
-					returnOnStepLimit: true,
-					maxToolResultChars: settings.codewizSettings.maxOutputChars,
-					onTextDelta: (delta) => {
-						request.onChunk?.(delta);
-					},
-					onToolCall: (tool, args) => {
-						evidenceLedger.record({ tool: tool.name, args });
-					},
-					onToolStart: (tool, args) => {
-						const authorized = isAuthorizedChildTool(tool, args, workspaceRoot);
-						telemetry.track(
-							'sub_agent.tool.approval',
-							{
-								provider: this.id,
-								tool: tool.name,
-								category: tool.category,
-								autoApproved: authorized,
-							},
-							{ chatId },
-						);
-						return authorized;
-					},
-					onToolChunk: (_tool, chunk) => {
-						request.onChunk?.(chunk);
-					},
-					onToolResult: (tool, result) => {
-						evidenceLedger.record({ tool: tool.name, result });
-						telemetry.track(
-							'sub_agent.tool.result',
-							{
-								provider: this.id,
-								tool: tool.name,
-								category: tool.category,
-								resultChars: JSON.stringify(result).length,
-							},
-							{ chatId },
-						);
-					},
-					onUsage: (usage, step) => {
-						tokensUsed += usageTokens(usage);
-						telemetry.track(
-							'llm.usage',
-							{
-								inputTokens: usage.inputTokens,
-								outputTokens: usage.outputTokens,
-								step,
-								source: 'sub_agent.main-ai.explore',
-							},
-							{ chatId },
-						);
-					},
-				});
-				messages = exploration.messages;
-				stepsUsed += exploration.steps;
-				stoppedByStepLimit = exploration.stoppedByStepLimit ?? false;
-				stoppedByTokenLimit = exploration.stoppedByTokenLimit ?? false;
-			}
-			const budgetReason = stoppedByStepLimit
-				? 'exploration step limit reached'
-				: stoppedByTokenLimit
-					? 'model token limit reached'
-					: undefined;
+			const initialMessages = buildMainAiSubAgentMessages(request, textLimits);
+			const exploration = await runAgent(client, this.buildChildToolRegistry(), {
+				model: settings.model,
+				messages: initialMessages,
+				signal: abortController.signal,
+				workspace: workspaceSandbox,
+				metadata: {
+					source: 'codeWiz.subAgent.main-ai.explore',
+					chatId,
+					permissionMode: request.permissionMode,
+					workspaceRoot,
+					subAgentDepth: request.recursionDepth ?? 1,
+				},
+				// 主 AI 子代理不设固定 step 上限。超时、取消、token 上限和工具超时
+				// 仍然有效，避免“无步数上限”等同于“无任何资源边界”。
+				maxSteps: null,
+				maxToolResultChars: settings.codewizSettings.maxOutputChars,
+				onTextDelta: (delta) => {
+					request.onChunk?.(delta);
+				},
+				onToolCall: (tool, args) => {
+					evidenceLedger.record({ tool: tool.name, args });
+				},
+				onToolStart: (tool, args) => {
+					const authorized = isAuthorizedChildTool(tool, args, workspaceRoot);
+					telemetry.track(
+						'sub_agent.tool.approval',
+						{
+							provider: this.id,
+							tool: tool.name,
+							category: tool.category,
+							autoApproved: authorized,
+						},
+						{ chatId },
+					);
+					return authorized;
+				},
+				onToolChunk: (_tool, chunk) => {
+					request.onChunk?.(chunk);
+				},
+				onToolResult: (tool, result) => {
+					evidenceLedger.record({ tool: tool.name, result });
+					telemetry.track(
+						'sub_agent.tool.result',
+						{
+							provider: this.id,
+							tool: tool.name,
+							category: tool.category,
+							resultChars: JSON.stringify(result).length,
+						},
+						{ chatId },
+					);
+				},
+				onUsage: (usage, step) => {
+					tokensUsed += usageTokens(usage);
+					telemetry.track(
+						'llm.usage',
+						{
+							inputTokens: usage.inputTokens,
+							outputTokens: usage.outputTokens,
+							step,
+							source: 'sub_agent.main-ai.explore',
+						},
+						{ chatId },
+					);
+				},
+			});
+			const messages = exploration.messages;
+			stepsUsed += exploration.steps;
+			const budgetReason = exploration.stoppedByTokenLimit
+				? 'model token limit reached'
+				: undefined;
 
 			const finalized = await requestStructuredResult(client, {
 				model: settings.model,
@@ -267,7 +259,6 @@ function isAuthorizedChildTool(
 
 function buildMainAiSubAgentMessages(
 	request: SubAgentRunRequest,
-	maxSteps: number,
 	textLimits: SubAgentTextLimits,
 ): LLMMessage[] {
 	return [
@@ -275,11 +266,11 @@ function buildMainAiSubAgentMessages(
 			role: 'system',
 			content: [
 				'You are the main-ai sub-agent inside codeWiz.',
-				'You may use the available non-sub-agent tools to gather evidence, but you must not keep exploring indefinitely.',
+				'You may use the available non-sub-agent tools until you have enough evidence to answer the delegated task.',
 				'Never spawn another sub-agent and never attempt a tool outside the supplied allowlist.',
 				'Only cite evidence that appears in tool output or the shared input context.',
-				`You have at most ${maxSteps - 1} exploration steps before a separate structured-output step.`,
-				'If evidence is incomplete, state the gap clearly instead of calling more tools.',
+				'Stop exploring when additional tool calls no longer improve the answer.',
+				'If evidence remains incomplete, state the gap clearly.',
 				'The final response will be collected through a forced structured-output tool.',
 				'禁止使用表情包，中文回答',
 			].join('\n'),

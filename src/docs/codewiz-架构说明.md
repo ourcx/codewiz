@@ -132,7 +132,7 @@ interface AgentTool extends LLMTool {
 
 ### 2.3 Agent Loop（src/agent/loop.ts）——整条链路的心脏
 
-`runAgent(client, registry, options)` 是 `src/chat` 之上的一层循环，一个 step = "一次 LLM 调用 + 可能的一批工具执行"，默认 `maxSteps = 8`：
+`runAgent(client, registry, options)` 是 `src/chat` 之上的一层循环，一个 step = "一次 LLM 调用 + 可能的一批工具执行"。未传 `maxSteps` 的兼容默认值是 8；显式传 `maxSteps: null` 表示无步数上限，主对话和主 AI 子代理均使用该模式：
 
 ```
 for step in 0..maxSteps:
@@ -155,7 +155,8 @@ for step in 0..maxSteps:
        失败不打断 agent：回填 {error, retryable} 结构
   ⑤ messages.push({role:'tool', toolCallId, content: truncateForLlm(result, 20k字符)})
      → 进入下一轮 step，模型基于工具结果继续推理
-超过 maxSteps → throw 'agent step limit exceeded'
+显式数字预算耗尽 → throw 'agent step limit exceeded'
+maxSteps:null → 继续运行，直到模型不再调用工具、用户取消、超时或请求失败
 ```
 
 设计上有几个亮点：
