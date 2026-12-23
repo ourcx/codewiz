@@ -65,6 +65,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop-tauri/src-tauri
+      - name: Prepare resource paths for Tauri build script
+        run: |
+          mkdir -p dist/app
+          touch dist/codewiz-daemon.cjs dist/app/index.html
       - name: Cargo test
         working-directory: apps/desktop-tauri/src-tauri
         run: cargo test
