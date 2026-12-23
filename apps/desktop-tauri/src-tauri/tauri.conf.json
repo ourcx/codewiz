@@ -33,7 +33,7 @@
 		"active": true,
 		"targets": "all",
 		"resources": {
-			"../../../dist/codewiz-daemon.js": "dist/codewiz-daemon.js",
+			"../../../dist/codewiz-daemon.cjs": "dist/codewiz-daemon.cjs",
 			"../../../dist/app/": "dist/app/"
 		},
 		"icon": [

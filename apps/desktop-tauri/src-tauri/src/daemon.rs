@@ -634,7 +634,11 @@ pub fn resolve_daemon_script() -> Option<PathBuf> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     roots.push(manifest_dir);
 
-    let relative_candidates = ["dist/codewiz-daemon.js", "packages/daemon/dist/main.js"];
+    let relative_candidates = [
+        "dist/codewiz-daemon.cjs",
+        "dist/codewiz-daemon.js",
+        "packages/daemon/dist/main.js",
+    ];
 
     for root in roots {
         let mut cursor: Option<&Path> = Some(root.as_path());

@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-artifacts
-          tar -czf release-artifacts/codewiz-daemon-pwa.tar.gz -C dist codewiz-daemon.js app
+          tar -czf release-artifacts/codewiz-daemon-pwa.tar.gz -C dist codewiz-daemon.cjs app
       - uses: actions/upload-artifact@v4
         with:
           name: codewiz-daemon-pwa

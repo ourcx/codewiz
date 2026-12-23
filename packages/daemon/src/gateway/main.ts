@@ -308,6 +308,7 @@ const isMain =
 	typeof process.argv[1] === 'string' &&
 	(process.argv[1].endsWith('main.ts') ||
 		process.argv[1].endsWith('main.js') ||
+		process.argv[1].endsWith('codewiz-daemon.cjs') ||
 		process.argv[1].endsWith('codewiz-daemon.js'));
 
 if (isMain) {

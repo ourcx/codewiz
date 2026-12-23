@@ -88,7 +88,7 @@ async function main() {
 		entryPoints: ['packages/daemon/src/gateway/main.ts'],
 		format: 'cjs',
 		platform: 'node',
-		outfile: 'dist/codewiz-daemon.js',
+		outfile: 'dist/codewiz-daemon.cjs',
 		external: ['playwright-core', 'node-pty'],
 	});
 

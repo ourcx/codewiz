@@ -103,7 +103,7 @@
 		"compile": "pnpm run check-types && pnpm run lint && node esbuild.js",
 		"build:daemon": "node esbuild.js --daemon-only",
 		"build:runtime": "node esbuild.js --production",
-		"start:daemon": "node dist/codewiz-daemon.js",
+		"start:daemon": "node dist/codewiz-daemon.cjs",
 		"watch": "npm-run-all -p watch:*",
 		"watch:esbuild": "node esbuild.js --watch",
 		"watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
