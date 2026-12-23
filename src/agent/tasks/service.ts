@@ -2,7 +2,7 @@ import { isExecutionPermissionMode } from '../../shared/execution-permissions.js
 import { isTaskBackend } from '../../shared/agent-routing.js';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
-import type { TaskManager, StartTaskInput } from './manager.js';
+import type { StartBatchTaskSpec, StartTaskInput, TaskManager } from './manager.js';
 import { toContextRefs, toStringArray } from './tools.js';
 
 const MAX_REQUEST_BYTES = 128 * 1024;
@@ -80,6 +80,14 @@ export function createTaskServer(manager: TaskManager, workspaceRoot: string, to
 					dispatchKey: stringField(body, 'dispatchKey'),
 					conversationId: stringField(body, 'conversationId'),
 					originMessageId: stringField(body, 'originMessageId'),
+					readonly: body.readonly === true ? true : undefined,
+					isolateWorktree: body.isolateWorktree === true ? true : undefined,
+					batchId: typeof body.batchId === 'string' ? body.batchId : undefined,
+					dependsOn: Array.isArray(body.dependsOn) ? toStringArray(body.dependsOn) : undefined,
+					autoReview: body.autoReview === true ? true : undefined,
+					autoReviewBackend: isTaskBackend(body.autoReviewBackend)
+						? body.autoReviewBackend
+						: undefined,
 					continueFromTaskId:
 						typeof body.continueFromTaskId === 'string' ? body.continueFromTaskId : undefined,
 					brief: {
@@ -91,6 +99,59 @@ export function createTaskServer(manager: TaskManager, workspaceRoot: string, to
 					},
 				};
 				send(202, await manager.startTask(input));
+				return;
+			}
+			if (request.method === 'POST' && url.pathname === '/v1/batches') {
+				const body = await readBody(request);
+				const rawTasks = Array.isArray(body.tasks) ? body.tasks : [];
+				const tasks: StartBatchTaskSpec[] = rawTasks.map((entry, idx) => {
+					const item = entry as Record<string, unknown>;
+					const itemBrief = (item.brief as Record<string, unknown> | undefined) ?? item;
+					return {
+						key: typeof item.key === 'string' && item.key.trim() ? item.key.trim() : `t${idx + 1}`,
+						backend: isTaskBackend(item.backend) ? item.backend : undefined,
+						model: typeof item.model === 'string' ? item.model : undefined,
+						permissionMode: isExecutionPermissionMode(item.permissionMode)
+							? item.permissionMode
+							: undefined,
+						readonly: item.readonly === true ? true : undefined,
+						isolateWorktree:
+							typeof item.isolateWorktree === 'boolean' ? item.isolateWorktree : undefined,
+						dependsOnKeys: Array.isArray(item.dependsOnKeys)
+							? toStringArray(item.dependsOnKeys)
+							: undefined,
+						autoReview: item.autoReview === true ? true : undefined,
+						autoReviewBackend: isTaskBackend(item.autoReviewBackend)
+							? item.autoReviewBackend
+							: undefined,
+						brief: {
+							goal: stringField(itemBrief, 'goal'),
+							constraints: toStringArray(itemBrief.constraints),
+							acceptance: toStringArray(itemBrief.acceptance),
+							scope: toStringArray(itemBrief.scope),
+							contextRefs: toContextRefs(itemBrief.contextRefs),
+						},
+					};
+				});
+				send(
+					202,
+					await manager.startBatch({
+						workspaceRoot,
+						conversationId: stringField(body, 'conversationId'),
+						originMessageId: stringField(body, 'originMessageId'),
+						batchKey: stringField(body, 'batchKey'),
+						isolateParallelWrites:
+							typeof body.isolateParallelWrites === 'boolean'
+								? body.isolateParallelWrites
+								: undefined,
+						tasks,
+					}),
+				);
+				return;
+			}
+			const batchMatch = /^\/v1\/batches\/(batch_[a-f0-9]+)$/.exec(url.pathname);
+			if (request.method === 'GET' && batchMatch?.[1]) {
+				send(200, manager.getBatchSummary(batchMatch[1]));
 				return;
 			}
 			const match = /^\/v1\/tasks\/(task_[a-f0-9]+)(?:\/([a-z]+))?$/.exec(url.pathname);
@@ -123,8 +184,20 @@ export function createTaskServer(manager: TaskManager, workspaceRoot: string, to
 			}
 			if (request.method === 'POST') {
 				switch (action) {
-					case 'review':
-						send(202, await manager.startReview(taskId));
+					case 'review': {
+						const { backend } = await readBody(request);
+						send(
+							202,
+							await manager.startReview(taskId, isTaskBackend(backend) ? backend : undefined),
+						);
+						return;
+					}
+					case 'merge':
+						send(200, await manager.mergeWorktree(taskId));
+						return;
+					case 'discard':
+						await manager.discardWorktree(taskId);
+						send(200, manager.getTask(taskId));
 						return;
 					case 'cancel':
 						await manager.cancelTask(taskId);

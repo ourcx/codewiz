@@ -194,6 +194,9 @@ export function useExtensionMessage() {
 		removeEditorContext(id: string) {
 			postMessage({ type: 'context/remove', id });
 		},
+		cancelWorkItemContinuation() {
+			postMessage({ type: 'workbench/cancel-continuation' });
+		},
 		consumeComposerDraft(id: string) {
 			postMessage({ type: 'composer/draft-consumed', id });
 		},

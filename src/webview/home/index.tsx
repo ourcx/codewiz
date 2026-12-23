@@ -44,6 +44,7 @@ export function HomePage() {
 		removeEditorContext,
 		openWorkbench,
 		consumeComposerDraft,
+		cancelWorkItemContinuation,
 	} = useExtensionMessage();
 	const [view, setView] = useState<'chat' | 'tasks'>('chat');
 	const [draft, setDraft] = useState<{ text: string; append?: boolean }>();
@@ -52,6 +53,9 @@ export function HomePage() {
 	const handledDraft = useRef<string>(undefined);
 	const compactChat = Boolean(state.readerInWorkbench && !sidebarExpanded);
 	const incomingDraft = state.composerDraft;
+	useEffect(() => {
+		if (state.workItemContinuation) setView('chat');
+	}, [state.workItemContinuation]);
 	useEffect(() => {
 		if (!incomingDraft || handledDraft.current === incomingDraft.id) return;
 		handledDraft.current = incomingDraft.id;
@@ -356,6 +360,12 @@ export function HomePage() {
 					</div>
 				</main>
 				<div className={styles.fixedBottom} hidden={view !== 'chat'}>
+					{state.workItemContinuation && (
+						<div className={styles.workItemContinuation}>
+							<span title={state.workItemContinuation}>继续 · {state.workItemContinuation}</span>
+							<Button onClick={cancelWorkItemContinuation}>退出接力</Button>
+						</div>
+					)}
 					<ComposerPanel
 						configuredAssistantLabel={configuredAssistantLabel}
 						agentModels={state.agentModels ?? {}}

@@ -63,9 +63,11 @@ import { FluxHookReporter } from './integrations/flux/hooks.js';
 import { initTelemetry, log, telemetry, textMeta } from './integrations/telemetry/index.js';
 import { LLMError } from './chat/index.js';
 import { TaskServiceClient, type SidebarTaskService } from './agent/tasks/serviceClient.js';
+import { TASK_CONTEXT_REF_CHARS } from './agent/tasks/types.js';
 import { loadNativeModels } from './agent/executors/codex/models.js';
 import { runCodexConversation } from './agent/executors/codex/conversation.js';
 import { GeminiTaskExecutor } from './agent/executors/gemini.js';
+import { loadPiModels, PiTaskExecutor, runPiConversation } from './agent/executors/pi.js';
 import { TraexTaskExecutor } from './agent/executors/traex.js';
 import {
 	TASK_BACKEND_LABEL,
@@ -80,13 +82,18 @@ import {
 } from './shared/agent-routing.js';
 import { readAgentInventory } from './workbench/agent-inventory.js';
 import { CodeWizWorkbench } from './workbench/panel.js';
+import { WorkbenchSessionStore, type FrozenTurnContext } from './workbench/session-store.js';
 import { openTaskDiffDocument } from './agent/tasks/vscodeArtifacts.js';
 import {
 	EditorContextStore,
-	MAX_EDITOR_CONTEXT_CHARS,
-	MAX_CHAT_CONTEXT_CHARS,
+	editorContextLimit,
+	editorDocumentHash,
 } from './shared/editor-context.js';
-import type { DiscussionContextSnapshot, WorkbenchSnapshot } from './shared/workbench.js';
+import type {
+	ContextFreshness,
+	DiscussionContextSnapshot,
+	WorkbenchSnapshot,
+} from './shared/workbench.js';
 import { WorkspaceCheckpointManager } from './agent/checkpoint/workspaceCheckpoint.js';
 
 /** 普通 LLM 配置序列化到 globalState，便于扩展重启后恢复。 */
@@ -151,7 +158,11 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 	private chatMessages: ChatMessageState[] = [];
 	// 保存完整的 LLM 跨轮轨迹（含 assistant.toolCalls 与 role:'tool'），解决跨轮工具失忆问题。
 	private conversationHistory: LLMMessage[] = [];
-	private readonly conversationId = crypto.randomUUID();
+	private readonly conversationId: string;
+	private readonly sessionStore: WorkbenchSessionStore;
+	private frozenTurns: Record<string, FrozenTurnContext> = {};
+	private continuation?: { id: string; title: string; previousAttachments: EditorContextEntry[] };
+	private restoredMessageCount?: number;
 	private lastAssistant?: ChatAssistant;
 	private lastAssistantModel?: string;
 	private nativeModels: AgentModelCatalogs = {};
@@ -193,6 +204,22 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		private readonly extensionUri: vscode.Uri,
 		private readonly extensionContext: vscode.ExtensionContext,
 	) {
+		this.sessionStore = new WorkbenchSessionStore(extensionContext.workspaceState, () => {
+			log().warn('CodeWiz 工作项保存失败。');
+			telemetry.track('workbench.session.save_failed');
+		});
+		const restored = this.sessionStore.load();
+		this.conversationId = restored?.conversationId ?? crypto.randomUUID();
+		if (restored) {
+			this.chatMessages = restored.messages;
+			this.conversationHistory = restored.history;
+			this.toolExecutions = restored.tools;
+			this.frozenTurns = restored.contexts;
+			this.discussionContext = Object.values(this.frozenTurns)
+				.reverse()
+				.find((entry) => entry.discussion)?.discussion;
+			this.restoredMessageCount = restored.messages.length;
+		}
 		this.statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
 		this.statusBarItem.command = 'codeWiz.openSidebar';
 		this.statusBarItem.show();
@@ -238,6 +265,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 							},
 						),
 						new TraexTaskExecutor(),
+						new PiTaskExecutor(),
 					],
 					storageDir: path.join(taskStorageBase, 'tasks'),
 					onChange: () => this.schedulePostState(),
@@ -250,6 +278,9 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			this.taskManager,
 			{
 				refresh: () => this.postState(),
+				resumeWorkItem: (turnId) => this.resumeWorkItem(turnId),
+				openTurnAttachment: (turnId, attachmentId) => this.openTurnAttachment(turnId, attachmentId),
+				checkTurnContext: (turnId) => this.checkTurnContext(turnId),
 				readAgentInventory: async () => {
 					const [gemini, settings] = await Promise.all([
 						this.getGeminiSettings(),
@@ -384,7 +415,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		void this.postState();
 	}
 
-	public dispose() {
+	public async dispose() {
 		this.workbench.dispose();
 		if (this.postStateTimer) {
 			clearTimeout(this.postStateTimer);
@@ -393,7 +424,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		this.fluxHooks.endSession();
 		this.taskManager.dispose();
 		// 确保在扩展卸载时，所有检查点都被释放。
-		void this.checkpointManager.dispose();
+		this.scheduleSessionSave();
+		await Promise.all([this.checkpointManager.dispose(), this.sessionStore.flush()]);
 	}
 
 	private setStatus(status: 'ready' | 'generating' | 'approval' | 'error', detail?: string) {
@@ -469,6 +501,11 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					return;
 				case 'workbench/open':
 					this.workbench.open(message.tab);
+					return;
+				case 'workbench/cancel-continuation':
+					if (this.continuation) this.editorContext.entries = this.continuation.previousAttachments;
+					this.continuation = undefined;
+					await this.postState();
 					return;
 				case 'composer/draft-consumed':
 					if (this.composerDrafts[0]?.id === message.id) {
@@ -547,15 +584,163 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		}, delayMs);
 	}
 
+	private freezeTurn(
+		turnId: string,
+		attachments: EditorContextEntry[],
+		discussion?: DiscussionContextSnapshot,
+	) {
+		this.frozenTurns = { ...this.frozenTurns, [turnId]: { attachments, discussion } };
+	}
+
+	private async resumeWorkItem(turnId: string) {
+		if (this.chatBusy) throw new Error('请先结束当前回复，再继续这项工作。');
+		const turn = this.chatMessages.find((entry) => entry.role === 'user' && entry.id === turnId);
+		const frozen = this.frozenTurns[turnId];
+		if (!turn || !frozen) throw new Error('这项工作的上下文已不在当前工作区。');
+		const id = turn.workItemId ?? turn.id;
+		this.continuation = {
+			id,
+			title: (
+				this.chatMessages.find((message) => message.id === id)?.content ?? turn.content
+			).slice(0, 120),
+			previousAttachments: this.continuation?.previousAttachments ?? this.editorContext.entries,
+		};
+		this.editorContext.entries = frozen.attachments;
+		this.activePage = 'home';
+		telemetry.track('workbench.session.resume', { attachmentCount: frozen.attachments.length });
+		await vscode.commands.executeCommand('workbench.view.extension.codeWiz');
+		await this.postState();
+	}
+
+	private async openTurnAttachment(turnId: string, attachmentId: string) {
+		const turn = this.frozenTurns[turnId];
+		const entry = turn?.attachments.find(({ id }) => id === attachmentId);
+		if (!entry) throw new Error('找不到这份上下文快照。');
+		const limit = editorContextLimit(turn.attachments.length);
+		const content = entry.content.slice(0, limit);
+		const document = await vscode.workspace.openTextDocument({
+			language: 'plaintext',
+			content: [
+				entry.fileName,
+				entry.lineStart ? `第 ${entry.lineStart}–${entry.lineEnd} 行` : '',
+				entry.dirty ? '来自未保存的编辑器快照' : '附件快照',
+				entry.truncated || entry.content.length > limit ? '正文已按对话上下文预算截断' : '',
+				'',
+				content,
+			].join('\n'),
+		});
+		await vscode.window.showTextDocument(document, { preview: true });
+	}
+
+	private async checkTurnContext(turnId: string): Promise<Record<string, ContextFreshness>> {
+		const turn = this.frozenTurns[turnId];
+		if (!turn) throw new Error('找不到这项工作的上下文。');
+		const entries = await Promise.all(
+			turn.attachments.map(async (entry): Promise<[string, ContextFreshness]> => {
+				try {
+					if (!entry.documentUri || !entry.documentHash) return [entry.id, 'unavailable'];
+					const uri = vscode.Uri.parse(entry.documentUri);
+					const current = vscode.workspace.textDocuments.find(
+						({ uri }) => uri.toString() === entry.documentUri,
+					);
+					const document =
+						current ??
+						(uri.scheme === 'file' ? await vscode.workspace.openTextDocument(uri) : undefined);
+					return [
+						entry.id,
+						document
+							? editorDocumentHash(document.getText()) === entry.documentHash
+								? 'current'
+								: 'changed'
+							: 'unavailable',
+					];
+				} catch {
+					return [entry.id, 'unavailable'];
+				}
+			}),
+		);
+		telemetry.track('workbench.context.check', { attachmentCount: entries.length });
+		return Object.fromEntries(entries);
+	}
+
+	private takeResumedWorkItem() {
+		const id = this.continuation?.id;
+		this.continuation = undefined;
+		return id;
+	}
+
+	private workItemHistory(workItemId: string): LLMMessage[] {
+		const turns = new Set(
+			this.chatMessages
+				.filter(
+					({ role, id, workItemId: parent }) =>
+						role === 'user' && (id === workItemId || parent === workItemId),
+				)
+				.map(({ id }) => id),
+		);
+		return this.chatMessages
+			.filter(
+				({ id, originMessageId, status, content }) =>
+					turns.has(originMessageId ?? id) &&
+					status !== 'error' &&
+					status !== 'streaming' &&
+					status !== 'stopped' &&
+					content.trim(),
+			)
+			.slice(-40)
+			.map(({ role, content, participant }) => ({
+				role,
+				content: participant ? `[${participant}] ${content}` : content,
+			}));
+	}
+
+	private scheduleSessionSave() {
+		this.sessionStore.schedule({
+			version: 1,
+			conversationId: this.conversationId,
+			messages: this.chatMessages,
+			history: this.conversationHistory,
+			tools: this.toolExecutions,
+			contexts: this.frozenTurns,
+		});
+	}
+
 	private async postState() {
 		if (this.postStateTimer) {
 			clearTimeout(this.postStateTimer);
 			this.postStateTimer = undefined;
 		}
 		const version = ++this.postStateVersion;
+		this.scheduleSessionSave();
+		if (this.restoredMessageCount !== undefined) {
+			telemetry.track('workbench.session.restored', { messageCount: this.restoredMessageCount });
+			this.restoredMessageCount = undefined;
+		}
 		const snapshot: WorkbenchSnapshot = {
 			editorContexts: this.editorContext.entries,
 			discussion: this.discussionContext,
+			turnContexts: Object.fromEntries(
+				Object.entries(this.frozenTurns).map(([turnId, turn]) => {
+					const limit = editorContextLimit(turn.attachments.length);
+					return [
+						turnId,
+						{
+							discussion: turn.discussion,
+							attachments: turn.attachments.map(
+								({ id, fileName, lineStart, lineEnd, dirty, truncated, content }) => ({
+									id,
+									fileName,
+									lineStart,
+									lineEnd,
+									dirty,
+									sentChars: Math.min(content.length, limit),
+									truncated: truncated || content.length > limit,
+								}),
+							),
+						},
+					];
+				}),
+			),
 			conversation: {
 				messages: this.chatMessages,
 				activeMessageId: this.isStreaming || this.peerRound ? this.activeUserMessageId : undefined,
@@ -582,6 +767,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			activePage: this.activePage,
 			readerInWorkbench: this.workbench.readerVisible,
 			composerDraft: this.composerDrafts[0],
+			workItemContinuation: this.continuation?.title,
 			contextMessage: snapshot.editorContexts.at(-1) ?? null,
 			chat: {
 				messages: this.chatMessages,
@@ -662,6 +848,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				status: item.status,
 				exitCode: item.exitCode,
 			})),
+			executorStatement: task.artifacts.executorStatement,
 			unverifiedNotes: task.artifacts.unverifiedNotes,
 			recentEvents: task.events.slice(-12),
 			hasDiff: Boolean(task.artifacts.diffRef),
@@ -710,15 +897,20 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 		const cwd = this.getWorkspaceCwd() ?? this.extensionUri.fsPath;
-		this.modelLoad = Promise.all(
-			(['codex', 'traex'] as const).map(async (backend) => {
+		this.modelLoad = Promise.all([
+			...(['codex', 'traex'] as const).map(async (backend) => {
 				try {
 					this.nativeModels[backend] = await loadNativeModels(backend, cwd);
 				} catch {
 					// 模型查询失败时仍允许用户使用 CLI 推荐或保存过的具体模型。
 				}
 			}),
-		)
+			loadPiModels()
+				.then((models) => {
+					if (models.length) this.nativeModels.pi = models;
+				})
+				.catch(() => undefined),
+		])
 			.then(() => {
 				this.modelsLoadedAt = Date.now();
 				this.schedulePostState();
@@ -822,15 +1014,19 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		const contexts = this.editorContext.entries;
 		const userMessageId = crypto.randomUUID();
 		this.activeUserMessageId = userMessageId;
-		const history: LLMMessage[] = this.conversationHistory.length
-			? this.conversationHistory
-			: this.chatMessages
-					.filter((item) => item.status !== 'error' && item.content.trim())
-					.map(({ role, content }) => ({ role, content }));
+		const workItemId = this.takeResumedWorkItem();
+		const history: LLMMessage[] = workItemId
+			? this.workItemHistory(workItemId)
+			: this.conversationHistory.length
+				? this.conversationHistory
+				: this.chatMessages
+						.filter((item) => item.status !== 'error' && item.content.trim())
+						.map(({ role, content }) => ({ role, content }));
 		this.chatMessages = [
 			...this.chatMessages,
 			{
 				id: userMessageId,
+				workItemId,
 				role: 'user',
 				content: prompt,
 				createdAt: Date.now(),
@@ -842,8 +1038,10 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			.map(({ agent }) => agent)
 			.filter((agent): agent is TaskBackend => isTaskBackend(agent) && agent !== lead?.agent);
 		const leadModels = Object.fromEntries(participants.map(({ agent, model }) => [agent, model]));
+		this.freezeTurn(userMessageId, contexts);
 		try {
 			await this.postState();
+			await this.sessionStore.flush();
 			const opinions = await runPeerDiscussion(
 				order,
 				lead,
@@ -867,6 +1065,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 						})),
 						notes: discussionNotes(exchange),
 					};
+					this.freezeTurn(userMessageId, contexts, this.discussionContext);
 					this.schedulePostState();
 					return this.sendMessage(
 						{
@@ -971,7 +1170,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			: savedSettings.providerId === 'google'
 				? 'gemini'
 				: 'configured';
-		const nativeAssistant = assistant === 'codex' || assistant === 'traex';
+		const nativeAssistant = assistant === 'codex' || assistant === 'traex' || assistant === 'pi';
 		const participantLabel =
 			peer?.leadExecutors === undefined
 				? peerLabel(assistant)
@@ -1081,6 +1280,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 		if (peer?.controller.signal.aborted) return;
 		const userMessageId = peer?.userMessageId ?? crypto.randomUUID();
+		const workItemId = peer || evidenceOnly ? undefined : this.takeResumedWorkItem();
+		if (!peer) this.freezeTurn(userMessageId, turnContexts);
 		const turnStartedAt = Date.now();
 		let dispatchedInTurn = false;
 		this.activeUserMessageId = userMessageId;
@@ -1094,6 +1295,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				? [
 						{
 							id: userMessageId,
+							workItemId,
 							role: 'user' as const,
 							content: prompt,
 							createdAt: Date.now(),
@@ -1118,6 +1320,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		this.isStreaming = true;
 		this.chatPreparing = false;
 		await this.postState();
+		await this.sessionStore.flush();
 
 		/**
 		 * 确保有 assistant 消息在当前对话中
@@ -1365,17 +1568,25 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 					return this.requestToolApproval(tool, approvalArgs, toolCallId);
 				},
 			};
-			const result = nativeAssistant
-				? await runCodexConversation(
-						registry,
-						options,
-						workspaceRoot ?? this.extensionUri.fsPath,
-						assistant,
-						!evidenceOnly && workspaceRoot && !activeWriteTask && execution === 'self'
-							? executionPermissionMode
-							: 'read-only',
-					)
-				: await runAgent(createClient(), registry, options);
+			const allowNativeWrite = Boolean(
+				!evidenceOnly && workspaceRoot && !activeWriteTask && execution === 'self',
+			);
+			const result =
+				assistant === 'pi'
+					? await runPiConversation(
+							options,
+							workspaceRoot ?? this.extensionUri.fsPath,
+							allowNativeWrite,
+						)
+					: assistant === 'codex' || assistant === 'traex'
+						? await runCodexConversation(
+								registry,
+								options,
+								workspaceRoot ?? this.extensionUri.fsPath,
+								assistant,
+								allowNativeWrite ? executionPermissionMode : 'read-only',
+							)
+						: await runAgent(createClient(), registry, options);
 			// 将本轮包含 toolCalls 与 role:'tool' 的完整轨迹写回 conversationHistory，避免下一轮失忆。
 			if (!peer) this.updateConversationHistoryFromRun(result.messages);
 			telemetry.track(
@@ -1550,7 +1761,16 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			const checkpointsBeforeRollback = this.checkpointManager.list();
 			await this.checkpointManager.rollback(checkpointId);
 			this.chatMessages = this.chatMessages.slice(0, boundary.messageCount);
-			this.discussionContext = undefined;
+			const retainedTurns = new Set(
+				this.chatMessages.filter(({ role }) => role === 'user').map(({ id }) => id),
+			);
+			this.frozenTurns = Object.fromEntries(
+				Object.entries(this.frozenTurns).filter(([id]) => retainedTurns.has(id)),
+			);
+			this.continuation = undefined;
+			this.discussionContext = Object.values(this.frozenTurns)
+				.reverse()
+				.find((entry) => entry.discussion)?.discussion;
 			this.toolExecutions = this.toolExecutions.slice(0, boundary.toolExecutionCount);
 			this.conversationHistory = this.conversationHistory.slice(0, boundary.historyCount);
 			this.pendingToolApprovals = [];
@@ -1681,7 +1901,22 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			.map((tool) => `- ${tool.name}: ${tool.description}`)
 			.join('\n');
 
-		const tasks = this.taskManager.listTasks().slice(0, 6);
+		const latestUser = [...this.chatMessages].reverse().find(({ role }) => role === 'user');
+		const workItemId = latestUser?.workItemId;
+		const relatedTurns =
+			workItemId &&
+			new Set(
+				this.chatMessages
+					.filter(
+						({ role, id, workItemId: parent }) =>
+							role === 'user' && (id === workItemId || parent === workItemId),
+					)
+					.map(({ id }) => id),
+			);
+		const tasks = this.taskManager
+			.listTasks()
+			.filter((task) => !relatedTurns || relatedTurns.has(task.originMessageId))
+			.slice(0, 6);
 		const taskSummaryBlock =
 			tasks.length > 0
 				? [
@@ -1733,10 +1968,7 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 		// 编辑器正文作为带来源的独立上下文数据块，与系统指令分离组装。
 		const contexts = this.turnContexts ?? this.editorContext.entries;
-		const contextLimit = Math.min(
-			MAX_EDITOR_CONTEXT_CHARS,
-			Math.floor(MAX_CHAT_CONTEXT_CHARS / Math.max(1, contexts.length)),
-		);
+		const contextLimit = editorContextLimit(contexts.length);
 		for (const entry of contexts) {
 			const dirtyHint = entry.dirty ? ' (unsaved editor buffer; may differ from disk)' : '';
 			messages.push({
@@ -1771,10 +2003,14 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			return messages;
 		}
 
+		if (latestUser?.workItemId) {
+			messages.push(...this.workItemHistory(latestUser.workItemId));
+			return messages;
+		}
+
 		// 优先使用带完整工具调用轨迹的 conversationHistory，再追加本轮最新用户消息。
 		if (this.conversationHistory.length > 0) {
 			messages.push(...this.conversationHistory);
-			const latestUser = [...this.chatMessages].reverse().find((item) => item.role === 'user');
 			const lastHistory = this.conversationHistory[this.conversationHistory.length - 1];
 			if (
 				latestUser &&
@@ -1862,13 +2098,19 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 
 	private buildDefaultTaskContextRefs(): TaskContextRef[] {
 		const entries = this.turnContexts ?? this.editorContext.entries;
+		// 派工预算独立于聊天。工作项保留原附件，派工单展示下发时裁剪过的正文。
+		const limit = Math.min(
+			TASK_CONTEXT_REF_CHARS,
+			Math.floor(16_000 / Math.max(1, entries.length)),
+		);
 		return entries.map((entry) => ({
 			kind: entry.type === 'selectedCode' ? 'selection' : 'file',
 			label: entry.title,
 			path: entry.fileName,
 			lineStart: entry.lineStart,
 			lineEnd: entry.lineEnd,
-			snapshot: entry.dirty || entry.type === 'selectedCode' ? entry.content : undefined,
+			snapshot: entry.content.slice(0, limit),
+			snapshotTruncated: entry.truncated || entry.content.length > limit || undefined,
 			source: 'vscode.editor',
 			dirtyEditorSnapshot: entry.dirty,
 		}));
@@ -2239,6 +2481,7 @@ function formatCheckpointFiles(files: string[]): string {
 }
 
 export function deactivate() {
-	activeProvider?.dispose();
+	const provider = activeProvider;
 	activeProvider = undefined;
+	return provider?.dispose();
 }

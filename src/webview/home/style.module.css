@@ -1652,3 +1652,23 @@
 	align-items: center;
 	gap: 6px;
 }
+
+.workItemContinuation {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 8px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.workItemContinuation span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.workItemContinuation button {
+	flex: none;
+}

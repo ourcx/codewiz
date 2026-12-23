@@ -8,6 +8,7 @@ import type {
 	ToolExecutionState,
 } from '../../shared/webview.js';
 import type {
+	ContextFreshness,
 	SavedCapability,
 	WorkbenchAction,
 	WorkbenchHostMessage,
@@ -32,6 +33,7 @@ const tabs = [
 ] as const;
 
 const taskStatus: Record<TaskCardState['status'], string> = {
+	queued: '排队中',
 	registered: '已登记',
 	starting: '启动中',
 	running: '执行中',
@@ -455,7 +457,7 @@ function SessionReply({ message }: { message: ChatMessageState }) {
 	return (
 		<article className={styles.sessionReply} data-response-status={message.status}>
 			<div className={styles.detailHeading}>
-				<strong>{message.participant ?? 'CodeWiz'}</strong>
+				<strong>{message.role === 'user' ? '你' : (message.participant ?? 'CodeWiz')}</strong>
 				<span className={styles.meta}>
 					{[
 						message.model,
@@ -467,7 +469,8 @@ function SessionReply({ message }: { message: ChatMessageState }) {
 				</span>
 			</div>
 			<p>{message.content || '正在生成…'}</p>
-			{message.status === 'done' &&
+			{message.role === 'assistant' &&
+				message.status === 'done' &&
 				message.content.trim() &&
 				(saving ? (
 					<CapabilityForm
@@ -485,22 +488,187 @@ function SessionReply({ message }: { message: ChatMessageState }) {
 	);
 }
 
+function WorkItemContext({
+	turnId,
+	context,
+	freshness,
+}: {
+	turnId: string;
+	context: NonNullable<WorkbenchSnapshot['turnContexts']>[string];
+	freshness?: Record<string, ContextFreshness>;
+}) {
+	const [checking, setChecking] = useState(false);
+	useEffect(() => {
+		setChecking(false);
+	}, [freshness]);
+	const status: Record<ContextFreshness, string> = {
+		current: '与当前文件一致',
+		changed: '文件已变化',
+		unavailable: '当前文件不可核对',
+	};
+	return (
+		<section className={styles.workItemEvidence} aria-label="本轮上下文">
+			<div className={styles.detailHeading}>
+				<h3>
+					本轮上下文 <span className={styles.meta}>{context.attachments.length} 份附件</span>
+				</h3>
+				{context.attachments.length > 0 && (
+					<Button
+						disabled={checking}
+						onClick={() => {
+							setChecking(true);
+							post({ type: 'check-work-item-context', turnId });
+						}}
+					>
+						{checking ? '核对中…' : '核对当前文件'}
+					</Button>
+				)}
+			</div>
+			{context.attachments.map((entry) => (
+				<div className={styles.row} key={entry.id}>
+					<div>
+						<strong>{entry.fileName}</strong>
+						<span className={styles.meta}>
+							{[
+								entry.lineStart && `第 ${entry.lineStart}–${entry.lineEnd} 行`,
+								entry.dirty && '未保存快照',
+								`发送 ${entry.sentChars} 字符`,
+								entry.truncated && '已裁剪',
+								freshness?.[entry.id] && status[freshness[entry.id]],
+							]
+								.filter(Boolean)
+								.join(' · ')}
+						</span>
+					</div>
+					<Button
+						onClick={() => post({ type: 'open-work-item-context', turnId, attachmentId: entry.id })}
+					>
+						查看快照
+					</Button>
+				</div>
+			))}
+			{context.discussion?.notes.length ? (
+				<details className={styles.sessionProcess}>
+					<summary>Agent 交接笔记 · 第 {context.discussion.round} 轮</summary>
+					<div>
+						{context.discussion.notes.map(({ id, text }) => (
+							<article key={id}>
+								<h3>{id}</h3>
+								<p>{text}</p>
+							</article>
+						))}
+					</div>
+				</details>
+			) : undefined}
+		</section>
+	);
+}
+
+function WorkItemTask({
+	task,
+	openArtifact,
+}: {
+	task: TaskCardState;
+	openArtifact: (id: string) => void;
+}) {
+	const reviewer = task.backend === 'codex' ? 'traex' : 'codex';
+	return (
+		<article className={styles.workItemEvidence}>
+			<div className={styles.detailHeading}>
+				<div>
+					<strong>{task.goal}</strong>
+					<p className={styles.meta}>
+						{[
+							task.reviewOf ? '独立验收' : '执行任务',
+							TASK_BACKEND_LABEL[task.backend],
+							taskStatus[task.status],
+						].join(' · ')}
+					</p>
+				</div>
+				<Actions>
+					<Button onClick={() => post({ type: 'open-task-dispatch', taskId: task.taskId })}>
+						查看派工单
+					</Button>
+					<Button onClick={() => openArtifact(task.taskId)}>查看产物</Button>
+					{task.hasDiff && (
+						<Button onClick={() => post({ type: 'open-diff', taskId: task.taskId })}>
+							打开差异
+						</Button>
+					)}
+					{task.status === 'completed' && !task.reviewOf && (
+						<Button
+							onClick={() => post({ type: 'review-task', taskId: task.taskId, backend: reviewer })}
+						>
+							用 {TASK_BACKEND_LABEL[reviewer]} 验收
+						</Button>
+					)}
+					{task.status === 'pending_reconcile' && (
+						<Button onClick={() => post({ type: 'reconcile-task', taskId: task.taskId })}>
+							核对任务状态
+						</Button>
+					)}
+				</Actions>
+			</div>
+			{task.executorStatement && (
+				<details className={styles.sessionProcess} open={Boolean(task.reviewOf)}>
+					<summary>{task.reviewOf ? '验收意见' : '执行端说明'}</summary>
+					<div>
+						<p className={styles.workItemStatement}>{task.executorStatement}</p>
+					</div>
+				</details>
+			)}
+			{task.changedFiles.length > 0 && (
+				<p className={styles.meta}>{task.changedFiles.length} 个变更文件</p>
+			)}
+			{task.verifications.map(({ id, command, status: result, exitCode }) => (
+				<div className={styles.row} key={id}>
+					<div>
+						<strong>{command}</strong>
+						<span className={styles.meta}>
+							{verificationStatus[result]}
+							{exitCode !== null ? ` · 退出码 ${exitCode}` : ''}
+						</span>
+					</div>
+					<Button
+						onClick={() =>
+							post({ type: 'open-verification', taskId: task.taskId, verificationId: id })
+						}
+					>
+						查看输出
+					</Button>
+				</div>
+			))}
+			{task.status === 'completed' && !task.reviewOf && !task.verifications.length && (
+				<p className={styles.meta}>暂无验证命令记录。</p>
+			)}
+			{task.lastError && (
+				<p className={styles.error} role="alert">
+					{task.lastError}
+				</p>
+			)}
+			<TaskApprovals task={task} />
+		</article>
+	);
+}
+
 function Sessions({
 	snapshot,
 	selectedId,
 	selectSession,
 	openArtifact,
+	freshness,
 }: {
 	snapshot: WorkbenchSnapshot;
 	selectedId?: string;
 	selectSession: (id?: string) => void;
 	openArtifact: (taskId: string) => void;
+	freshness: Record<string, Record<string, ContextFreshness>>;
 }) {
 	const sessions = listWorkbenchSessions(snapshot);
 	const activeId = snapshot.conversation?.activeMessageId;
 	const current =
 		sessions.find(({ request }) => request.id === selectedId) ??
-		sessions.find(({ request }) => request.id === activeId) ??
+		sessions.find(({ turns }) => turns.some(({ id }) => id === activeId)) ??
 		sessions[0];
 	if (!current)
 		return (
@@ -510,6 +678,8 @@ function Sessions({
 			</div>
 		);
 	const { status, final, process, collapseProcess } = presentWorkbenchSession(current, activeId);
+	const turnsWithContext = current.turns.filter(({ id }) => snapshot.turnContexts?.[id]);
+	const latestContext = turnsWithContext.at(-1);
 	const processItems = [
 		...process.map((message) => ({ time: message.createdAt, message })),
 		...current.tools.map((tool) => ({ time: tool.createdAt, tool })),
@@ -534,7 +704,7 @@ function Sessions({
 					<RecordButton
 						key={session.request.id}
 						title={session.request.content}
-						meta={formatTime(session.request.createdAt)}
+						meta={formatTime(session.turns.at(-1)?.createdAt ?? session.request.createdAt)}
 						status={presentWorkbenchSession(session, activeId).status}
 						selected={session === current}
 						onClick={() => selectSession(session.request.id)}
@@ -547,12 +717,55 @@ function Sessions({
 				aria-label="会话详情"
 			>
 				<header className={styles.sessionRequest}>
-					<span className={styles.status}>{status}</span>
+					<div className={styles.detailHeading}>
+						<span className={styles.status}>{status}</span>
+						{latestContext && (
+							<Button onClick={() => post({ type: 'resume-work-item', turnId: latestContext.id })}>
+								继续这项工作
+							</Button>
+						)}
+					</div>
 					<h2>{current.request.content}</h2>
 				</header>
 				{final.map((message) => (
 					<SessionReply key={message.id} message={message} />
 				))}
+				{current.tasks.length > 0 && (
+					<section className={styles.section} aria-label="交付记录">
+						<h3>交付记录</h3>
+						{current.tasks.map((task) => (
+							<WorkItemTask key={task.taskId} task={task} openArtifact={openArtifact} />
+						))}
+					</section>
+				)}
+				{latestContext && (
+					<WorkItemContext
+						key={latestContext.id}
+						turnId={latestContext.id}
+						context={snapshot.turnContexts![latestContext.id]}
+						freshness={freshness[latestContext.id]}
+					/>
+				)}
+				{turnsWithContext.length > 1 && (
+					<details className={styles.sessionProcess}>
+						<summary>之前的上下文快照</summary>
+						<div>
+							{turnsWithContext
+								.slice(0, -1)
+								.reverse()
+								.map(({ id, createdAt }) => (
+									<div key={id}>
+										<p className={styles.meta}>{formatTime(createdAt)}</p>
+										<WorkItemContext
+											turnId={id}
+											context={snapshot.turnContexts![id]}
+											freshness={freshness[id]}
+										/>
+									</div>
+								))}
+						</div>
+					</details>
+				)}
 				{(process.length > 0 || current.tools.length > 0) &&
 					(collapseProcess ? (
 						<details className={styles.sessionProcess}>
@@ -572,32 +785,6 @@ function Sessions({
 					) : (
 						processContents
 					))}
-				{current.tasks.length > 0 && (
-					<section className={styles.section} aria-label="关联任务">
-						<h3>关联任务</h3>
-						{current.tasks.map((task) => (
-							<div className={styles.row} key={task.taskId}>
-								<div>
-									<strong>{task.goal}</strong>
-									<span className={styles.meta}>
-										{TASK_BACKEND_LABEL[task.backend]} · {taskStatus[task.status]}
-									</span>
-								</div>
-								<Button onClick={() => openArtifact(task.taskId)}>查看产物</Button>
-								{(task.lastError || task.pendingApprovals.length > 0) && (
-									<section className={styles.sessionTaskAttention} aria-label="任务状态">
-										{task.lastError && (
-											<p className={styles.error} role="alert">
-												{task.lastError}
-											</p>
-										)}
-										<TaskApprovals task={task} />
-									</section>
-								)}
-							</div>
-						))}
-					</section>
-				)}
 			</section>
 		</div>
 	);
@@ -826,6 +1013,7 @@ function App() {
 	const [capabilityRevision, setCapabilityRevision] = useState(0);
 	const [capabilitySource, setCapabilitySource] = useState<CapabilitySource>('codex');
 	const [inventory, setInventory] = useState<InventoryState>();
+	const [freshness, setFreshness] = useState<Record<string, Record<string, ContextFreshness>>>({});
 	const selectTab = (next: WorkbenchTab) => setTab(next);
 	useEffect(() => {
 		post({ type: 'view-tab', tab });
@@ -835,6 +1023,9 @@ function App() {
 	useEffect(() => {
 		const receive = ({ data }: MessageEvent<WorkbenchHostMessage>) => {
 			if (data.type === 'state') setSnapshot(data.snapshot);
+			if (data.type === 'context-freshness') {
+				setFreshness((current) => ({ ...current, [data.turnId]: data.entries }));
+			}
 			if (data.type === 'select-tab') {
 				if (data.followLatest) setSelectedSession(undefined);
 				setTab(data.tab);
@@ -884,6 +1075,7 @@ function App() {
 						{tab === 'sessions' && (
 							<Sessions
 								snapshot={snapshot}
+								freshness={freshness}
 								selectedId={selectedSession}
 								selectSession={setSelectedSession}
 								openArtifact={(id) => {
@@ -895,7 +1087,7 @@ function App() {
 						{tab === 'capabilities' && (
 							<>
 								<nav className={`${styles.tabs} ${styles.capabilitySources}`} aria-label="能力来源">
-									{(['codex', 'traex', 'gemini', 'saved'] as const).map((source) => (
+									{(['codex', 'traex', 'pi', 'gemini', 'saved'] as const).map((source) => (
 										<Button
 											key={source}
 											aria-pressed={capabilitySource === source}

@@ -25,6 +25,8 @@ export type EditorContextEntry = SidebarContextMessage & {
 	lineEnd?: number;
 	dirty: boolean;
 	truncated: boolean;
+	documentUri?: string;
+	documentHash?: string;
 };
 
 export type WebviewPage = 'home' | 'settings';
@@ -47,6 +49,7 @@ export interface ChatMessageState {
 	participant?: string;
 	discussionLabel?: string;
 	originMessageId?: string;
+	workItemId?: string;
 }
 
 // chat 是首页对话区的最小状态快照，由扩展侧统一维护并整包下发给 webview。
@@ -140,6 +143,7 @@ export interface TurnCheckpointState {
 }
 
 export type TaskCardStatus =
+	| 'queued'
 	| 'registered'
 	| 'starting'
 	| 'running'
@@ -197,6 +201,7 @@ export interface TaskCardState {
 		status: 'running' | 'passed' | 'failed' | 'interrupted';
 		exitCode: number | null;
 	}>;
+	executorStatement?: string;
 	unverifiedNotes: string[];
 	recentEvents: Array<{
 		seq: number;
@@ -211,6 +216,7 @@ export interface TaskCardState {
 export interface WebviewState {
 	readerInWorkbench?: boolean;
 	composerDraft?: { id: string; text: string };
+	workItemContinuation?: string;
 	agentModels?: AgentModelCatalogs;
 	activePage: WebviewPage;
 	contextMessage: SidebarContextMessage | null;
@@ -243,6 +249,7 @@ export type WebviewToExtensionMessage =
 	| { type: 'context/remove'; id: string }
 	| { type: 'workbench/open'; tab?: WorkbenchTab }
 	| { type: 'composer/draft-consumed'; id: string }
+	| { type: 'workbench/cancel-continuation' }
 	| {
 			type: 'navigation/change';
 			page: WebviewPage;

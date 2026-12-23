@@ -84,18 +84,20 @@ export class CodexTaskExecutor implements TaskExecutor {
 		prompt: string,
 		callbacks: TaskExecutorCallbacks,
 	): Promise<{ threadId?: string; turnId?: string }> {
-		const client = await this.ensureClient(task.workspaceRoot);
+		const cwd = task.executionWorkspaceRoot ?? task.workspaceRoot;
+		const client = await this.ensureClient(cwd);
 		const model = await chooseNativeModel(client, task.model);
 
-		const permissions = task.reviewOf
-			? nativeThreadPermissions('read-only')
-			: task.permissionMode
-				? nativeThreadPermissions(task.permissionMode)
-				: { approvalPolicy: this.approvalPolicy, sandbox: this.sandboxMode };
+		const permissions =
+			task.reviewOf || task.readonly
+				? nativeThreadPermissions('read-only')
+				: task.permissionMode
+					? nativeThreadPermissions(task.permissionMode)
+					: { approvalPolicy: this.approvalPolicy, sandbox: this.sandboxMode };
 		const threadResponse = asRecord(
 			await client.request('thread/start', {
 				model,
-				cwd: task.workspaceRoot,
+				cwd,
 				...permissions,
 			}),
 		);
@@ -118,7 +120,7 @@ export class CodexTaskExecutor implements TaskExecutor {
 		const turnResponse = asRecord(
 			await client.request('turn/start', {
 				threadId,
-				cwd: task.workspaceRoot,
+				cwd,
 				input: buildUserTextInput(prompt),
 			}),
 		);
@@ -197,7 +199,7 @@ export class CodexTaskExecutor implements TaskExecutor {
 			return { status: 'pending_reconcile', summary: '缺少原生 threadId，无法向后端核对。' };
 		}
 		try {
-			const client = await this.ensureClient(task.workspaceRoot);
+			const client = await this.ensureClient(task.executionWorkspaceRoot ?? task.workspaceRoot);
 			const res = asRecord(
 				await client.request('thread/read', {
 					threadId: task.native.threadId,

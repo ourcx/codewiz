@@ -17,6 +17,7 @@ type TaskCardProps = {
 };
 
 const STATUS: Record<TaskCardStatus, { label: string; tone: string }> = {
+	queued: { label: '排队中', tone: 'neutral' },
 	registered: { label: '已登记', tone: 'active' },
 	starting: { label: '启动中', tone: 'active' },
 	running: { label: '执行中', tone: 'active' },

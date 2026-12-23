@@ -8,6 +8,7 @@ import type {
 } from '../shared/agent-capabilities.js';
 import { CodexAppServerClient } from '../agent/executors/codex/client.js';
 import { nativeAgentBinary } from '../agent/executors/codex/models.js';
+import { PiTaskExecutor, piAgentBinary } from '../agent/executors/pi.js';
 import { asRecord, asString } from '../agent/executors/codex/protocol.js';
 
 type NativeAgent = 'codex' | 'traex';
@@ -347,6 +348,32 @@ async function scanNative(
 	};
 }
 
+async function scanPi(cwd: string, home: string): Promise<AgentCapabilityInventory> {
+	const piHome = path.join(home, '.pi', 'agent');
+	const executor = new PiTaskExecutor();
+	const availability = await executor.checkAvailability();
+	const instructions = await instructionFiles([
+		{ dir: path.join(piHome, 'AGENTS.md'), scope: '用户' },
+		{ dir: path.join(cwd, 'AGENTS.md'), scope: '工作区' },
+	]);
+	const skills = await listFiles(
+		[
+			{ dir: path.join(piHome, 'skills'), scope: '用户' },
+			{ dir: path.join(home, '.agents', 'skills'), scope: '用户 · 共享' },
+			{ dir: path.join(cwd, '.agents', 'skills'), scope: '工作区 · 共享' },
+			{ dir: path.join(cwd, '.pi', 'skills'), scope: '工作区' },
+		],
+		'skill',
+	);
+	return {
+		agent: 'pi',
+		mode: availability.available ? 'native' : 'local',
+		settings: [...scalar('CLI 路径', piAgentBinary()), ...scalar('CLI 版本', availability.version)],
+		resources: [...skills, ...instructions],
+		notice: availability.available ? undefined : availability.reason,
+	};
+}
+
 export async function readAgentInventory(
 	cwd: string,
 	gemini: { model: string; configured: boolean },
@@ -355,6 +382,7 @@ export async function readAgentInventory(
 	const agents = await Promise.all([
 		scanNative('codex', cwd, home),
 		scanNative('traex', cwd, home),
+		scanPi(cwd, home),
 		scanGemini(cwd, gemini, home),
 	]);
 	return { agents, updatedAt: Date.now() };

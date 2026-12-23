@@ -96,9 +96,31 @@ describe('peer discussion', () => {
 		expect(result.at(-1)?.text).toBe('讨论纪要');
 	});
 
-	it('stops immediately without starting another speaker or the synthesis', async () => {
+	it('runs speakers in the same round concurrently while preserving order', async () => {
+		let active = 0;
+		let peakActive = 0;
+		const result = await runPeerDiscussion(
+			[...participants],
+			undefined,
+			1,
+			control(),
+			async (peer, exchange) => {
+				if (exchange.phase === 'synthesis') return 'summary';
+				active++;
+				peakActive = Math.max(peakActive, active);
+				await new Promise((resolve) => setTimeout(resolve, 15));
+				active--;
+				return peer.agent;
+			},
+			unexpectedError,
+		);
+		expect(peakActive).toBe(3);
+		expect(result.map(({ text }) => text)).toEqual(['gemini', 'codex', 'traex', 'summary']);
+	});
+
+	it('stops immediately without starting the next round or the synthesis', async () => {
 		const controller = new AbortController();
-		const started: string[] = [];
+		const phases: string[] = [];
 		const result = await runPeerDiscussion(
 			[...participants],
 			participants[1],
@@ -107,14 +129,14 @@ describe('peer discussion', () => {
 				signal: controller.signal,
 				shouldConclude: () => false,
 			},
-			async (peer) => {
-				started.push(peer.agent);
+			async (peer, exchange) => {
+				phases.push(`${exchange.phase}:${exchange.round}:${peer.agent}`);
 				controller.abort();
 				return 'partial';
 			},
 			unexpectedError,
 		);
-		expect(started).toEqual(['gemini']);
+		expect(phases.every((entry) => entry.startsWith('independent:1:'))).toBe(true);
 		expect(result).toEqual([]);
 	});
 

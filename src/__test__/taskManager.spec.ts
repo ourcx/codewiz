@@ -156,7 +156,8 @@ describe('TaskManager', () => {
 	it('deduplicates concurrent requests from the task service and carries evidence into a new review', async () => {
 		const workspaceRoot = await makeTempDir();
 		const executor = new MockCodexExecutor();
-		const manager = new TaskManager({ executor });
+		const traex = Object.assign(new MockCodexExecutor(), { id: 'traex' as const });
+		const manager = new TaskManager({ executor, additionalExecutors: [traex] });
 		const token = 'test-token-used-only-for-local-task-service';
 		const server = createTaskServer(manager, workspaceRoot, token);
 		server.listen(0, '127.0.0.1');
@@ -171,7 +172,14 @@ describe('TaskManager', () => {
 			scope: [],
 			constraints: ['保留兼容性'],
 			acceptance: ['运行验证命令'],
-			contextRefs: [],
+			contextRefs: [
+				{
+					kind: 'selection' as const,
+					label: '原始选区',
+					snapshot: '未保存的代码',
+					dirtyEditorSnapshot: true,
+				},
+			],
 		};
 		const request = {
 			workspaceRoot,
@@ -204,7 +212,9 @@ describe('TaskManager', () => {
 				brief: { ...brief, constraints: [] },
 			});
 			expect(followUp.task.brief.constraints).toEqual(brief.constraints);
-			expect(followUp.task.brief.contextRefs[0].label).toContain(local.task.taskId);
+			expect(
+				followUp.task.brief.contextRefs.some(({ label }) => label.includes(local.task.taskId)),
+			).toBe(true);
 			await waitUntil(() => executor.startCalls === 2);
 			executor.lastCallbacks?.onTurnCompleted?.({ status: 'completed' });
 			await waitUntil(() => manager.getTask(followUp.task.taskId)?.status === 'completed');
@@ -214,6 +224,16 @@ describe('TaskManager', () => {
 			await waitUntil(() => executor.startCalls === 3);
 			executor.lastCallbacks?.onTurnCompleted?.({ status: 'completed' });
 			await waitUntil(() => manager.getTask(review.task.taskId)?.status === 'completed');
+			const crossReview = await sidebar.startReview(local.task.taskId, 'traex');
+			expect(crossReview.task).toMatchObject({
+				backend: 'traex',
+				reviewOf: local.task.taskId,
+				originMessageId: request.originMessageId,
+			});
+			expect(crossReview.task.brief.contextRefs).toContainEqual(brief.contextRefs[0]);
+			await waitUntil(() => traex.startCalls === 1);
+			traex.lastCallbacks?.onTurnCompleted?.({ status: 'completed', finalText: '只读确认' });
+			await waitUntil(() => manager.getTask(crossReview.task.taskId)?.status === 'completed');
 		} finally {
 			sidebar.dispose();
 			server.close();
@@ -285,9 +305,9 @@ describe('TaskManager', () => {
 
 	it('deduplicates repeated dispatchKey and blocks concurrent write tasks in the same workspace', async () => {
 		const workspace = await makeTempDir();
-		const storage = await makeTempDir();
 		const executor = new MockCodexExecutor();
-		const manager = new TaskManager({ executor, storageDir: storage });
+		// 这个用例只验证内存中的派工互斥，持久化和恢复由独立用例覆盖。
+		const manager = new TaskManager({ executor });
 
 		const first = await manager.startTask({
 			workspaceRoot: workspace,

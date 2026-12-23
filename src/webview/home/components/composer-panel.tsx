@@ -147,6 +147,7 @@ export function ComposerPanel({
 		{ value: 'gemini', label: 'Gemini' },
 		{ value: 'codex', label: 'Codex' },
 		{ value: 'traex', label: 'TraeX' },
+		{ value: 'pi', label: 'Pi' },
 		...(configuredAssistantLabel
 			? [{ value: 'configured' as const, label: configuredAssistantLabel }]
 			: []),

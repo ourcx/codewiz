@@ -1,4 +1,4 @@
-export type TaskBackend = 'codex' | 'gemini' | 'traex';
+export type TaskBackend = 'codex' | 'gemini' | 'traex' | 'pi';
 export type ChatAssistant = TaskBackend | 'configured';
 export type ExecutionRoute = 'auto' | 'self' | TaskBackend;
 
@@ -6,10 +6,11 @@ export const TASK_BACKEND_LABEL: Record<TaskBackend, string> = {
 	codex: 'Codex',
 	gemini: 'Gemini',
 	traex: 'TraeX',
+	pi: 'Pi',
 };
 
 export function isTaskBackend(value: unknown): value is TaskBackend {
-	return value === 'codex' || value === 'gemini' || value === 'traex';
+	return value === 'codex' || value === 'gemini' || value === 'traex' || value === 'pi';
 }
 
 export type DiscussionRounds = 2 | 3 | 5 | 'continuous';
@@ -59,7 +60,7 @@ export function agentModelOptions(
 		{
 			value: '',
 			label:
-				agent === 'codex' || agent === 'traex'
+				agent === 'codex' || agent === 'traex' || agent === 'pi'
 					? recommended
 						? `推荐 · ${recommended.label}`
 						: 'CLI 推荐'

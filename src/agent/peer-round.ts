@@ -56,15 +56,15 @@ export async function runPeerDiscussion(
 	const collect = async (
 		speaker: ChatParticipant,
 		exchange: PeerExchange,
-		output: PeerOpinion[],
-	) => {
-		if (signal.aborted) return;
+	): Promise<PeerOpinion | undefined> => {
+		if (signal.aborted) return undefined;
 		try {
 			const text = await respond(speaker, exchange);
-			if (text?.trim() && !signal.aborted) output.push({ participant: speaker, text });
+			if (text?.trim() && !signal.aborted) return { participant: speaker, text };
 		} catch (error) {
 			if (!signal.aborted) onError(speaker, error);
 		}
+		return undefined;
 	};
 
 	for (let round = 1; rounds === 'continuous' || round <= rounds; round++) {
@@ -74,9 +74,9 @@ export async function runPeerDiscussion(
 			initial,
 			latest,
 		};
-		const next: PeerOpinion[] = [];
-		// 同一轮的所有响应拿到同一个快照，发言先后不会决定谁先看到新意见。
-		for (const speaker of speakers) await collect(speaker, exchange, next);
+		// 同一轮的所有响应拿到同一个快照并并行执行，按 speakers 顺序归集结果。
+		const settled = await Promise.all(speakers.map((speaker) => collect(speaker, exchange)));
+		const next = settled.filter((item): item is PeerOpinion => Boolean(item));
 		if (round === 1) initial = next;
 		if (next.length) {
 			latest = next;
@@ -93,11 +93,13 @@ export async function runPeerDiscussion(
 		]);
 		for (const speaker of summarizers) {
 			if (signal.aborted || synthesis.length) break;
-			await collect(
-				speaker,
-				{ phase: 'synthesis', round: completedRounds, initial, latest },
-				synthesis,
-			);
+			const summary = await collect(speaker, {
+				phase: 'synthesis',
+				round: completedRounds,
+				initial,
+				latest,
+			});
+			if (summary) synthesis.push(summary);
 		}
 	}
 	return [...latest, ...synthesis];

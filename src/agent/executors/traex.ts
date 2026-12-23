@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import type { TaskExecutor, TaskExecutorCallbacks, TaskRecord } from '../tasks/types.js';
+import {
+	isReadOnlyTask,
+	type TaskExecutor,
+	type TaskExecutorCallbacks,
+	type TaskRecord,
+} from '../tasks/types.js';
 
 import { loadNativeModels, nativeAgentBinary, nativeModelError } from './codex/models.js';
 
@@ -29,9 +34,10 @@ export class TraexTaskExecutor implements TaskExecutor {
 	}
 
 	public async startTask(task: TaskRecord, prompt: string, callbacks: TaskExecutorCallbacks) {
+		const cwd = task.executionWorkspaceRoot ?? task.workspaceRoot;
 		let model = task.model;
 		if (!model) {
-			const models = await loadNativeModels('traex', task.workspaceRoot);
+			const models = await loadNativeModels('traex', cwd);
 			model = (models.find((option) => option.isDefault) ?? models[0])?.value;
 		}
 		const directory = await mkdtemp(join(tmpdir(), 'codewiz-traex-'));
@@ -45,7 +51,7 @@ export class TraexTaskExecutor implements TaskExecutor {
 				'never',
 				'exec',
 				'--sandbox',
-				task.reviewOf
+				isReadOnlyTask(task)
 					? 'read-only'
 					: task.permissionMode === 'full-access'
 						? 'danger-full-access'
@@ -56,12 +62,12 @@ export class TraexTaskExecutor implements TaskExecutor {
 				'never',
 				'--json',
 				'-C',
-				task.workspaceRoot,
+				cwd,
 				'-o',
 				resultPath,
 				'-',
 			],
-			{ cwd: task.workspaceRoot, env, detached: process.platform !== 'win32' },
+			{ cwd, env, detached: process.platform !== 'win32' },
 		);
 		const state = { child, cancelled: false };
 		this.active.set(task.taskId, state);
@@ -102,7 +108,7 @@ export class TraexTaskExecutor implements TaskExecutor {
 					callbacks.onFileTouched?.(item.changes?.map(({ path }) => path) ?? []);
 				}
 				if (item?.type === 'command_execution' && item.id && item.command) {
-					const command = { id: item.id, command: item.command, cwd: task.workspaceRoot };
+					const command = { id: item.id, command: item.command, cwd };
 					if (event.type === 'item.started') {
 						callbacks.onCommandStarted?.(command);
 					} else if (event.type === 'item.completed') {

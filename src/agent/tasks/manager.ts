@@ -12,10 +12,13 @@ import {
 	collectTaskDiff,
 	sliceDiffForRead,
 } from './evidence.js';
+import { createTaskWorktree, discardTaskWorktree, mergeTaskWorktree } from './worktree.js';
 import { TASK_BACKEND_LABEL, type TaskBackend } from '../../shared/agent-routing.js';
 import { TaskStore } from './store.js';
 import {
 	isActiveWriteTaskStatus,
+	isReadOnlyTask,
+	TASK_CONTEXT_REF_CHARS,
 	type ExecutorAvailability,
 	type InstructionDeliveryStatus,
 	type TaskDispatchBrief,
@@ -39,12 +42,79 @@ export interface StartTaskInput {
 	dispatchKey: string;
 	brief: TaskDispatchBrief;
 	reviewOf?: string;
+	readonly?: boolean;
+	isolateWorktree?: boolean;
+	batchId?: string;
+	dependsOn?: string[];
+	autoReview?: boolean;
+	autoReviewBackend?: TaskBackend;
 	continueFromTaskId?: string;
 }
 
 export interface StartTaskResult {
 	task: TaskRecord;
 	deduplicated: boolean;
+}
+
+export interface StartBatchTaskSpec {
+	key: string;
+	backend?: TaskBackend;
+	model?: string;
+	permissionMode?: ExecutionPermissionMode;
+	readonly?: boolean;
+	isolateWorktree?: boolean;
+	dependsOnKeys?: string[];
+	autoReview?: boolean;
+	autoReviewBackend?: TaskBackend;
+	brief: TaskDispatchBrief;
+}
+
+export interface StartBatchInput {
+	workspaceRoot: string;
+	conversationId: string;
+	originMessageId: string;
+	batchKey: string;
+	tasks: StartBatchTaskSpec[];
+	/** 当批量中存在多个可写任务时默认自动开启 worktree 隔离，避免互相踩文件。 */
+	isolateParallelWrites?: boolean;
+}
+
+export interface StartBatchResult {
+	batchId: string;
+	tasks: TaskRecord[];
+	keyToTaskId: Record<string, string>;
+}
+
+export type BatchTaskTrafficLight = 'green' | 'yellow' | 'red' | 'pending';
+
+export interface BatchSummaryItem {
+	taskId: string;
+	backend: TaskBackend;
+	goal: string;
+	status: TaskStatus;
+	readonly: boolean;
+	light: BatchTaskTrafficLight;
+	changedFilesCount: number;
+	verificationsPassed: number;
+	verificationsFailed: number;
+	reviewTaskId?: string;
+	reviewStatus?: TaskStatus;
+	worktreeStatus?: TaskRecord['worktree'] extends infer W
+		? W extends { status: infer S }
+			? S
+			: never
+		: never;
+	worktreeBranch?: string;
+}
+
+export interface BatchSummary {
+	batchId: string;
+	total: number;
+	green: number;
+	yellow: number;
+	red: number;
+	pending: number;
+	items: BatchSummaryItem[];
 }
 
 export interface TaskManagerOptions {
@@ -91,11 +161,10 @@ export function formatDispatchPrompt(
 			const dirtyTag = ref.dirtyEditorSnapshot ? ' [未保存编辑器快照，与磁盘可能不同]' : '';
 			const header = `- [${ref.kind}] ${ref.label}${loc ? ` (${loc})` : ''}${dirtyTag}`;
 			if (ref.snapshot) {
-				const snapshotLimit = review && ref.kind === 'diff' ? 30_000 : 4_000;
+				const snapshotLimit = review && ref.kind === 'diff' ? 30_000 : TASK_CONTEXT_REF_CHARS;
 				const clipped =
-					ref.snapshot.length > snapshotLimit
-						? `${ref.snapshot.slice(0, snapshotLimit)}\n... [truncated]`
-						: ref.snapshot;
+					ref.snapshot.slice(0, snapshotLimit) +
+					(ref.snapshotTruncated || ref.snapshot.length > snapshotLimit ? '\n... [truncated]' : '');
 				return `${header}\n\`\`\`\n${clipped}\n\`\`\``;
 			}
 			return header;
@@ -201,7 +270,13 @@ export class TaskManager {
 		await this.init();
 		const workspaceKey = await normalizeWorkspaceKey(workspaceRoot);
 		for (const task of this.tasks.values()) {
-			if (task.workspaceKey === workspaceKey && isActiveWriteTaskStatus(task.status)) {
+			if (
+				task.workspaceKey === workspaceKey &&
+				!isReadOnlyTask(task) &&
+				!task.isolateWorktree &&
+				!task.worktree?.path &&
+				isActiveWriteTaskStatus(task.status)
+			) {
 				return task;
 			}
 		}
@@ -211,7 +286,12 @@ export class TaskManager {
 	public hasActiveWriteTaskSync(workspaceRoot?: string): TaskRecord | undefined {
 		const resolved = workspaceRoot ? path.resolve(workspaceRoot) : undefined;
 		for (const task of this.tasks.values()) {
-			if (!isActiveWriteTaskStatus(task.status)) {
+			if (
+				isReadOnlyTask(task) ||
+				task.isolateWorktree ||
+				task.worktree?.path ||
+				!isActiveWriteTaskStatus(task.status)
+			) {
 				continue;
 			}
 			if (!resolved || task.workspaceRoot === resolved || task.workspaceKey === resolved) {
@@ -221,7 +301,7 @@ export class TaskManager {
 		return undefined;
 	}
 
-	public async startReview(taskId: string): Promise<StartTaskResult> {
+	public async startReview(taskId: string, backend?: TaskBackend): Promise<StartTaskResult> {
 		await this.init();
 		const source = this.tasks.get(taskId);
 		if (!source || source.status !== 'completed' || source.reviewOf) {
@@ -232,7 +312,11 @@ export class TaskManager {
 			workspaceRoot: source.workspaceRoot,
 			conversationId: source.conversationId,
 			originMessageId: source.originMessageId,
-			dispatchKey: `review:${taskId}`,
+			dispatchKey:
+				backend && backend !== this.defaultBackend
+					? `review:${taskId}:${backend}`
+					: `review:${taskId}`,
+			backend,
 			reviewOf: taskId,
 			brief: {
 				goal: `独立验收任务 ${taskId}：${source.brief.goal}`,
@@ -258,6 +342,7 @@ export class TaskManager {
 						}),
 					},
 					{ kind: 'diff', label: '任务差异预览', snapshot: diff.diff },
+					...source.brief.contextRefs,
 				],
 			},
 		});
@@ -281,12 +366,15 @@ export class TaskManager {
 			}
 		}
 
-		// 2. 工作区写入占用检查：包含 pending_reconcile，避免断线状态下盲目启动新写任务。
-		const activeTask = await this.getActiveWriteTaskForWorkspace(workspaceRoot);
-		if (activeTask) {
-			throw new Error(
-				`当前工作区已有活跃任务 (${activeTask.taskId}，状态：${activeTask.status})，请等待其结束、取消或核对后再派发新写任务。`,
-			);
+		// 2. 工作区写入占用检查：只读任务（review/readonly）或隔离 worktree 写任务不阻塞主工作区写锁。
+		const readonly = Boolean(input.reviewOf || input.readonly);
+		if (!readonly && !input.isolateWorktree) {
+			const activeTask = await this.getActiveWriteTaskForWorkspace(workspaceRoot);
+			if (activeTask) {
+				throw new Error(
+					`当前工作区已有活跃任务 (${activeTask.taskId}，状态：${activeTask.status})，请等待其结束、取消或核对后再派发新写任务。`,
+				);
+			}
 		}
 
 		// 3. 后端可用性检查
@@ -303,6 +391,20 @@ export class TaskManager {
 			throw new Error('找不到同一工作区内可用于上下文交接的任务。');
 		}
 
+		const dependsOn = input.dependsOn?.length ? [...new Set(input.dependsOn)] : undefined;
+		const hasPendingDeps = Boolean(
+			dependsOn?.some((depId) => {
+				const dep = this.tasks.get(depId);
+				return !dep || dep.status !== 'completed';
+			}),
+		);
+		const hasFailedDeps = Boolean(
+			dependsOn?.some((depId) => {
+				const dep = this.tasks.get(depId);
+				return dep && (dep.status === 'failed' || dep.status === 'cancelled');
+			}),
+		);
+
 		const now = Date.now();
 		const taskId = `task_${crypto.randomUUID().slice(0, 8)}`;
 		const task: TaskRecord = {
@@ -312,13 +414,19 @@ export class TaskManager {
 			taskId,
 			workspaceRoot,
 			workspaceKey,
+			isolateWorktree: !readonly && input.isolateWorktree ? true : undefined,
 			conversationId: input.conversationId,
 			originMessageId: input.originMessageId,
 			dispatchKey: input.dispatchKey,
 			backend,
 			model: input.model?.trim() || undefined,
 			reviewOf: input.reviewOf,
-			status: 'registered',
+			readonly: readonly || undefined,
+			batchId: input.batchId?.trim() || undefined,
+			dependsOn,
+			autoReview: input.autoReview || undefined,
+			autoReviewBackend: input.autoReviewBackend,
+			status: hasFailedDeps ? 'cancelled' : hasPendingDeps ? 'queued' : 'registered',
 			createdAt: now,
 			updatedAt: now,
 			brief: {
@@ -363,7 +471,18 @@ export class TaskManager {
 		};
 
 		this.tasks.set(taskId, task);
-		this.pushEvent(task, 'task.registered', `已登记任务：${task.brief.goal}`);
+		this.pushEvent(
+			task,
+			task.status === 'queued' ? 'task.queued' : 'task.registered',
+			task.status === 'queued'
+				? `已入队等待前置依赖 (${dependsOn?.join(', ')})：${task.brief.goal}`
+				: `已登记任务：${task.brief.goal}`,
+		);
+		if (hasFailedDeps) {
+			task.completedAt = Date.now();
+			task.native.lastError = '前置依赖任务未成功完成，已自动取消。';
+			this.pushEvent(task, 'task.cancelled', task.native.lastError);
+		}
 		try {
 			await this.persist(true);
 		} catch (error) {
@@ -375,14 +494,20 @@ export class TaskManager {
 		this.onTrack?.('task.dispatch', {
 			taskId,
 			backend: task.backend,
+			readonly: Boolean(task.readonly),
+			isolateWorktree: Boolean(task.isolateWorktree),
+			batchId: task.batchId,
+			dependsOnCount: task.dependsOn?.length ?? 0,
 			constraintsCount: task.brief.constraints.length,
 			acceptanceCount: task.brief.acceptance.length,
 			contextRefsCount: task.brief.contextRefs.length,
 		});
 
-		// 4. 采集工作区基线并异步启动 Codex 执行，工具调用立即返回 taskId，让主对话不被阻塞。
-		this.launching.add(task.taskId);
-		void this.launchTask(task).finally(() => this.launching.delete(task.taskId));
+		// 4. 若无未完成依赖，采集基线并异步启动执行；否则保持 queued 等上游完成后由 DAG 推进。
+		if (task.status === 'registered') {
+			this.launching.add(task.taskId);
+			void this.launchTask(task).finally(() => this.launching.delete(task.taskId));
+		}
 		return { task, deduplicated: false };
 	}
 
@@ -395,10 +520,21 @@ export class TaskManager {
 			}
 			task.status = 'starting';
 			task.updatedAt = Date.now();
+			if (task.isolateWorktree && !isReadOnlyTask(task) && !task.worktree) {
+				this.pushEvent(task, 'task.worktree.creating', '正在创建隔离 Git Worktree...');
+				this.notifyChanged();
+				const wt = await createTaskWorktree(task.workspaceRoot, task.taskId);
+				task.worktree = wt;
+				task.executionWorkspaceRoot = wt.path;
+				this.pushEvent(task, 'task.worktree.created', `已创建隔离分支 ${wt.branch} (${wt.path})`);
+				await this.persist();
+				this.notifyChanged();
+			}
+			const execRoot = task.executionWorkspaceRoot ?? task.workspaceRoot;
 			this.pushEvent(task, 'task.baseline.capturing', '正在采集工作区基线快照...');
 			this.notifyChanged();
 
-			const baseline = await captureTaskBaseline(task.workspaceRoot);
+			const baseline = await captureTaskBaseline(execRoot);
 			task.artifacts.baseline = baseline;
 			if (baseline.warning) {
 				task.artifacts.unverifiedNotes.push(baseline.warning);
@@ -418,7 +554,7 @@ export class TaskManager {
 				return;
 			}
 
-			const prompt = formatDispatchPrompt(task.brief, task.workspaceRoot, Boolean(task.reviewOf));
+			const prompt = formatDispatchPrompt(task.brief, execRoot, isReadOnlyTask(task));
 			const nativeIds = await this.getExecutor(task.backend).startTask(task, prompt, {
 				onNativeIds: (ids) => {
 					if (ids.threadId) {
@@ -694,7 +830,7 @@ export class TaskManager {
 		}
 
 		const collected = await collectTaskDiff({
-			workspaceRoot: task.workspaceRoot,
+			workspaceRoot: task.executionWorkspaceRoot ?? task.workspaceRoot,
 			baseline: task.artifacts.baseline,
 			touchedFiles: task.touchedFiles,
 			executorDiff: this.executorDiffCache.get(task.taskId),
@@ -739,6 +875,13 @@ export class TaskManager {
 
 		await this.persist();
 		this.notifyChanged();
+
+		// 5. 自动触发异构模型只读验收（若启用）。
+		if (finalStatus === 'completed' && task.autoReview && !task.reviewOf && !task.reviewTaskId) {
+			void this.triggerAutoCrossReview(task);
+		}
+		// 6. 推进 DAG 下游依赖任务。
+		await this.advanceDependentTasks(task.taskId, finalStatus);
 	}
 
 	public async appendInstruction(
@@ -832,6 +975,16 @@ export class TaskManager {
 		const task = this.tasks.get(taskId);
 		if (!task) {
 			throw new Error(`找不到任务 ${taskId}`);
+		}
+		if (task.status === 'queued') {
+			task.status = 'cancelled';
+			task.completedAt = Date.now();
+			task.updatedAt = task.completedAt;
+			this.pushEvent(task, 'task.cancelled', '已取消排队中的任务');
+			await this.persist();
+			this.notifyChanged();
+			await this.advanceDependentTasks(task.taskId, 'cancelled');
+			return;
 		}
 		if (!isActiveWriteTaskStatus(task.status)) {
 			return;
@@ -1029,6 +1182,289 @@ export class TaskManager {
 			if (required) {
 				throw new Error('无法持久化任务登记，Codex 尚未启动。');
 			}
+		}
+	}
+
+	public async startBatch(input: StartBatchInput): Promise<StartBatchResult> {
+		await this.init();
+		if (!input.tasks.length) {
+			throw new Error('批量派工至少需要包含 1 个子任务。');
+		}
+		const specsByKey = new Map<string, StartBatchTaskSpec>();
+		for (const spec of input.tasks) {
+			const key = spec.key.trim();
+			if (!key) throw new Error('子任务 key 不能为空。');
+			if (specsByKey.has(key)) throw new Error(`批量派工存在重复的子任务 key：${key}`);
+			specsByKey.set(key, { ...spec, key });
+		}
+
+		// 拓扑排序并检测环路。
+		const visiting = new Set<string>();
+		const visited = new Set<string>();
+		const ordered: StartBatchTaskSpec[] = [];
+		const visit = (key: string) => {
+			if (visited.has(key)) return;
+			if (visiting.has(key)) {
+				throw new Error(`批量派工依赖存在循环：${key}`);
+			}
+			const spec = specsByKey.get(key);
+			if (!spec) {
+				throw new Error(`找不到依赖的子任务 key：${key}`);
+			}
+			visiting.add(key);
+			for (const depKey of spec.dependsOnKeys ?? []) {
+				visit(depKey);
+			}
+			visiting.delete(key);
+			visited.add(key);
+			ordered.push(spec);
+		};
+		for (const key of specsByKey.keys()) {
+			visit(key);
+		}
+
+		const writableCount = ordered.filter((spec) => !spec.readonly).length;
+		const autoIsolate = (input.isolateParallelWrites ?? true) && writableCount > 1;
+		const batchId = `batch_${crypto.randomUUID().slice(0, 8)}`;
+		const keyToTaskId: Record<string, string> = {};
+		const created: TaskRecord[] = [];
+
+		for (const spec of ordered) {
+			const dependsOn = (spec.dependsOnKeys ?? [])
+				.map((depKey) => keyToTaskId[depKey])
+				.filter(Boolean);
+			const { task } = await this.startTask({
+				workspaceRoot: input.workspaceRoot,
+				conversationId: input.conversationId,
+				originMessageId: input.originMessageId,
+				dispatchKey: `${input.batchKey}:${spec.key}`,
+				backend: spec.backend,
+				model: spec.model,
+				permissionMode: spec.permissionMode,
+				readonly: spec.readonly,
+				isolateWorktree: spec.readonly ? false : (spec.isolateWorktree ?? autoIsolate),
+				batchId,
+				dependsOn,
+				autoReview: spec.autoReview,
+				autoReviewBackend: spec.autoReviewBackend,
+				brief: spec.brief,
+			});
+			keyToTaskId[spec.key] = task.taskId;
+			created.push(task);
+		}
+
+		this.onTrack?.('task.batch.started', {
+			batchId,
+			tasksCount: created.length,
+			writableCount,
+			autoIsolate,
+		});
+		return { batchId, tasks: created, keyToTaskId };
+	}
+
+	public getBatchSummary(batchId: string): BatchSummary {
+		const members = this.listTasks()
+			.filter((task) => task.batchId === batchId && !task.reviewOf)
+			.sort((a, b) => a.createdAt - b.createdAt);
+		let green = 0;
+		let yellow = 0;
+		let red = 0;
+		let pending = 0;
+		const items: BatchSummaryItem[] = members.map((task) => {
+			const verificationsPassed = task.artifacts.verifications.filter(
+				(v) => v.status === 'passed',
+			).length;
+			const verificationsFailed = task.artifacts.verifications.filter(
+				(v) => v.status === 'failed' || v.status === 'interrupted',
+			).length;
+			const reviewTask = task.reviewTaskId ? this.tasks.get(task.reviewTaskId) : undefined;
+			let light: BatchTaskTrafficLight = 'pending';
+			if (
+				task.status === 'failed' ||
+				task.status === 'cancelled' ||
+				verificationsFailed > 0 ||
+				task.worktree?.status === 'conflict' ||
+				reviewTask?.status === 'failed'
+			) {
+				light = 'red';
+				red++;
+			} else if (task.status === 'completed') {
+				if (
+					(task.autoReview && reviewTask && reviewTask.status !== 'completed') ||
+					(verificationsPassed === 0 &&
+						task.artifacts.changedFiles.length > 0 &&
+						!isReadOnlyTask(task))
+				) {
+					light = 'yellow';
+					yellow++;
+				} else {
+					light = 'green';
+					green++;
+				}
+			} else {
+				pending++;
+			}
+			return {
+				taskId: task.taskId,
+				backend: task.backend,
+				goal: task.brief.goal,
+				status: task.status,
+				readonly: isReadOnlyTask(task),
+				light,
+				changedFilesCount: task.artifacts.changedFiles.length,
+				verificationsPassed,
+				verificationsFailed,
+				reviewTaskId: task.reviewTaskId,
+				reviewStatus: reviewTask?.status,
+				worktreeStatus: task.worktree?.status,
+				worktreeBranch: task.worktree?.branch,
+			};
+		});
+		return { batchId, total: items.length, green, yellow, red, pending, items };
+	}
+
+	public async mergeWorktree(taskId: string): Promise<{
+		ok: boolean;
+		filesChanged: string[];
+		error?: string;
+	}> {
+		await this.init();
+		const task = this.tasks.get(taskId);
+		if (!task?.worktree) {
+			throw new Error(`任务 ${taskId} 没有关联的隔离 Worktree。`);
+		}
+		if (task.status !== 'completed') {
+			throw new Error(`任务 ${taskId} 尚未完成（当前状态：${task.status}），无法合并回主工作区。`);
+		}
+		if (task.worktree.status === 'merged') {
+			return { ok: true, filesChanged: [] };
+		}
+		const result = await mergeTaskWorktree(task.worktree);
+		if (result.ok) {
+			task.worktree.status = 'merged';
+			task.worktree.mergedAt = Date.now();
+			task.worktree.mergeError = undefined;
+			this.pushEvent(
+				task,
+				'task.worktree.merged',
+				`已将隔离分支 ${task.worktree.branch} 合并回主工作区（${result.filesChanged.length} 个文件）`,
+			);
+		} else {
+			task.worktree.status = 'conflict';
+			task.worktree.mergeError = result.error;
+			this.pushEvent(task, 'task.worktree.conflict', result.error ?? '合并发生冲突');
+		}
+		this.onTrack?.('task.worktree.merge', {
+			taskId,
+			ok: result.ok,
+			filesChangedCount: result.filesChanged.length,
+		});
+		await this.persist();
+		this.notifyChanged();
+		return result;
+	}
+
+	public async discardWorktree(taskId: string): Promise<void> {
+		await this.init();
+		const task = this.tasks.get(taskId);
+		if (!task?.worktree) {
+			throw new Error(`任务 ${taskId} 没有关联的隔离 Worktree。`);
+		}
+		await discardTaskWorktree(task.worktree);
+		task.worktree.status = 'discarded';
+		this.pushEvent(task, 'task.worktree.discarded', `已清理隔离分支 ${task.worktree.branch}`);
+		await this.persist();
+		this.notifyChanged();
+	}
+
+	private async pickCrossReviewBackend(sourceBackend: TaskBackend): Promise<TaskBackend> {
+		const candidates: TaskBackend[] = ['codex', 'traex', 'pi', 'gemini'].filter(
+			(b): b is TaskBackend => b !== sourceBackend && this.executors.has(b as TaskBackend),
+		);
+		for (const candidate of candidates) {
+			const avail = await this.getExecutor(candidate)
+				.checkAvailability()
+				.catch(() => ({ available: false }));
+			if (avail.available) {
+				return candidate;
+			}
+		}
+		return sourceBackend;
+	}
+
+	private async triggerAutoCrossReview(task: TaskRecord): Promise<void> {
+		try {
+			const reviewerBackend =
+				task.autoReviewBackend ?? (await this.pickCrossReviewBackend(task.backend));
+			const { task: reviewTask } = await this.startReview(task.taskId, reviewerBackend);
+			task.reviewTaskId = reviewTask.taskId;
+			this.pushEvent(
+				task,
+				'task.auto_review.started',
+				`已自动触发异构只读验收（${TASK_BACKEND_LABEL[reviewerBackend]}：${reviewTask.taskId}）`,
+			);
+			await this.persist();
+			this.notifyChanged();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			this.pushEvent(task, 'task.auto_review.failed', `自动验收启动失败：${msg}`);
+			await this.persist();
+			this.notifyChanged();
+		}
+	}
+
+	private async advanceDependentTasks(
+		finishedTaskId: string,
+		finalStatus: 'completed' | 'failed' | 'cancelled',
+	): Promise<void> {
+		const dependents = [...this.tasks.values()].filter(
+			(candidate) => candidate.status === 'queued' && candidate.dependsOn?.includes(finishedTaskId),
+		);
+		if (!dependents.length) return;
+
+		for (const depTask of dependents) {
+			if (finalStatus !== 'completed') {
+				depTask.status = 'cancelled';
+				depTask.completedAt = Date.now();
+				depTask.updatedAt = depTask.completedAt;
+				depTask.native.lastError = `前置依赖任务 ${finishedTaskId} 未成功完成（${finalStatus}），已自动取消。`;
+				this.pushEvent(depTask, 'task.cancelled', depTask.native.lastError);
+				await this.persist();
+				this.notifyChanged();
+				await this.advanceDependentTasks(depTask.taskId, 'cancelled');
+				continue;
+			}
+
+			const allReady = (depTask.dependsOn ?? []).every(
+				(id) => this.tasks.get(id)?.status === 'completed',
+			);
+			if (!allReady) continue;
+
+			// 将上游完成任务的摘要与变更文件注入下游 contextRefs，便于接力。
+			for (const upstreamId of depTask.dependsOn ?? []) {
+				const upstream = this.tasks.get(upstreamId);
+				if (!upstream) continue;
+				const label = `上游任务 ${upstream.taskId}`;
+				if (depTask.brief.contextRefs.some((ref) => ref.label === label)) continue;
+				depTask.brief.contextRefs.push({
+					kind: 'note',
+					label,
+					snapshot: JSON.stringify({
+						goal: upstream.brief.goal,
+						backend: upstream.backend,
+						changedFiles: upstream.artifacts.changedFiles.map((f) => f.path),
+						executorStatement: upstream.artifacts.executorStatement?.slice(0, 1_000),
+					}),
+				});
+			}
+
+			depTask.status = 'registered';
+			depTask.updatedAt = Date.now();
+			this.pushEvent(depTask, 'task.ready', '所有前置依赖已完成，开始启动执行。');
+			await this.persist();
+			this.notifyChanged();
+			this.launching.add(depTask.taskId);
+			void this.launchTask(depTask).finally(() => this.launching.delete(depTask.taskId));
 		}
 	}
 

@@ -46,8 +46,9 @@ export class GeminiTaskExecutor implements TaskExecutor {
 			permissionMode: executionPermissionMode,
 			sandboxEnabled: executionPermissionMode !== 'full-access',
 		};
+		const cwd = task.executionWorkspaceRoot ?? task.workspaceRoot;
 		const client = createLLMClient(settings);
-		const workspace = await WorkspaceFileSandbox.create(task.workspaceRoot);
+		const workspace = await WorkspaceFileSandbox.create(cwd);
 		const controller = new AbortController();
 		this.controllers.set(task.taskId, controller);
 		const turnId = randomUUID();
@@ -71,7 +72,7 @@ export class GeminiTaskExecutor implements TaskExecutor {
 			metadata: {
 				executionPermissionMode,
 				terminalPolicySnapshot: terminalSettings,
-				permissionMode: task.reviewOf ? 'plan' : undefined,
+				permissionMode: task.reviewOf || task.readonly ? 'plan' : undefined,
 			},
 			signal: controller.signal,
 			maxSteps: null,
@@ -87,7 +88,7 @@ export class GeminiTaskExecutor implements TaskExecutor {
 				const command = typeof args.command === 'string' ? args.command : undefined;
 				const needsApproval =
 					tool.name !== 'terminal_execute' ||
-					terminalToolNeedsApproval(args, task.workspaceRoot, terminalSettings);
+					terminalToolNeedsApproval(args, cwd, terminalSettings);
 				const approved =
 					!needsApproval ||
 					(await new Promise<boolean>((resolve) => {
@@ -109,7 +110,7 @@ export class GeminiTaskExecutor implements TaskExecutor {
 					}));
 				if (approved && command) {
 					commands.set(id, command);
-					callbacks.onCommandStarted?.({ id, command, cwd: task.workspaceRoot });
+					callbacks.onCommandStarted?.({ id, command, cwd });
 				}
 				return approved;
 			},
@@ -129,7 +130,7 @@ export class GeminiTaskExecutor implements TaskExecutor {
 				callbacks.onCommandCompleted?.({
 					id,
 					command,
-					cwd: output?.cwd ?? task.workspaceRoot,
+					cwd: output?.cwd ?? cwd,
 					exitCode: output?.exitCode ?? null,
 					status:
 						output?.timedOut || output?.blocked || controller.signal.aborted

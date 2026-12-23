@@ -1,8 +1,11 @@
 import { telemetry } from '../integrations/telemetry/index.js';
 import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
+import { isTaskBackend } from '../shared/agent-routing.js';
+import { formatDispatchPrompt } from '../agent/tasks/manager.js';
 import type { SidebarTaskService } from '../agent/tasks/serviceClient.js';
 import type {
+	ContextFreshness,
 	SavedCapability,
 	WorkbenchAction,
 	WorkbenchHostMessage,
@@ -19,6 +22,9 @@ import type { EditorContextStore } from '../shared/editor-context.js';
 
 type WorkbenchHost = {
 	refresh: () => Promise<void>;
+	resumeWorkItem: (turnId: string) => Promise<void>;
+	openTurnAttachment: (turnId: string, attachmentId: string) => Promise<void>;
+	checkTurnContext: (turnId: string) => Promise<Record<string, ContextFreshness>>;
 	readAgentInventory: () => Promise<CapabilityInventory>;
 	respondToolApproval: (id: string, approved: boolean) => Promise<void>;
 	applyCapability: (capability: SavedCapability) => Promise<void>;
@@ -48,7 +54,12 @@ export class CodeWizWorkbench implements vscode.Disposable {
 		private readonly context: EditorContextStore,
 		private readonly tasks: Pick<
 			SidebarTaskService,
-			'getTask' | 'readTaskDiff' | 'readVerification' | 'respondApproval'
+			| 'getTask'
+			| 'readTaskDiff'
+			| 'readVerification'
+			| 'respondApproval'
+			| 'startReview'
+			| 'reconcileTask'
 		>,
 		private readonly host: WorkbenchHost,
 	) {
@@ -175,6 +186,42 @@ export class CodeWizWorkbench implements vscode.Disposable {
 				await this.host.applyCapability(capability);
 				return;
 			}
+			case 'resume-work-item':
+				await this.host.resumeWorkItem(message.turnId);
+				return;
+			case 'open-work-item-context':
+				await this.host.openTurnAttachment(message.turnId, message.attachmentId);
+				return;
+			case 'check-work-item-context':
+				await this.send(panel, {
+					type: 'context-freshness',
+					turnId: message.turnId,
+					entries: await this.host.checkTurnContext(message.turnId),
+				});
+				return;
+			case 'open-task-dispatch': {
+				const task = this.tasks.getTask(message.taskId);
+				if (!task) throw new Error('找不到这项任务。');
+				telemetry.track('workbench.task.open_dispatch', { backend: task.backend });
+				const document = await vscode.workspace.openTextDocument({
+					content: formatDispatchPrompt(task.brief, task.workspaceRoot, Boolean(task.reviewOf)),
+					language: 'plaintext',
+				});
+				await vscode.window.showTextDocument(document, { preview: true });
+				return;
+			}
+			case 'review-task':
+				if (message.backend !== undefined && !isTaskBackend(message.backend))
+					throw new Error('验收执行端无效。');
+				telemetry.track('workbench.task.review', { backend: message.backend });
+				await this.tasks.startReview(message.taskId, message.backend);
+				await this.host.refresh();
+				return;
+			case 'reconcile-task':
+				telemetry.track('workbench.task.reconcile');
+				await this.tasks.reconcileTask(message.taskId);
+				await this.host.refresh();
+				return;
 			case 'add-context-files': {
 				const files = await vscode.window.showOpenDialog({
 					defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri,

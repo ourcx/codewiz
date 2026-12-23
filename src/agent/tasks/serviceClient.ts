@@ -1,5 +1,13 @@
+import type { TaskBackend } from '../../shared/agent-routing.js';
 import { resolve } from 'node:path';
-import type { StartTaskInput, StartTaskResult, TaskManager } from './manager.js';
+import type {
+	BatchSummary,
+	StartBatchInput,
+	StartBatchResult,
+	StartTaskInput,
+	StartTaskResult,
+	TaskManager,
+} from './manager.js';
 import type { TaskRecord } from './types.js';
 
 type TaskServiceMethods = Pick<
@@ -9,7 +17,11 @@ type TaskServiceMethods = Pick<
 	| 'getTask'
 	| 'listTasks'
 	| 'startTask'
+	| 'startBatch'
+	| 'getBatchSummary'
 	| 'startReview'
+	| 'mergeWorktree'
+	| 'discardWorktree'
 	| 'readTaskDiff'
 	| 'readVerification'
 	| 'appendInstruction'
@@ -18,12 +30,16 @@ type TaskServiceMethods = Pick<
 	| 'reconcileTask'
 	| 'getActiveWriteTaskForWorkspace'
 >;
-export type SidebarTaskService = Omit<TaskServiceMethods, 'readVerification'> & {
+export type SidebarTaskService = Omit<
+	TaskServiceMethods,
+	'readVerification' | 'getBatchSummary'
+> & {
 	readVerification(
 		...args: Parameters<TaskManager['readVerification']>
 	):
 		| ReturnType<TaskManager['readVerification']>
 		| Promise<ReturnType<TaskManager['readVerification']>>;
+	getBatchSummary(batchId: string): BatchSummary | Promise<BatchSummary>;
 };
 
 export class TaskServiceClient implements SidebarTaskService {
@@ -65,7 +81,10 @@ export class TaskServiceClient implements SidebarTaskService {
 		return this.tasks.find(
 			(task) =>
 				this.sameWorkspace(workspaceRoot, task.workspaceRoot) &&
-				!['completed', 'failed', 'cancelled'].includes(task.status),
+				!task.reviewOf &&
+				!task.readonly &&
+				!task.worktree?.path &&
+				!['queued', 'completed', 'failed', 'cancelled'].includes(task.status),
 		);
 	}
 
@@ -77,8 +96,31 @@ export class TaskServiceClient implements SidebarTaskService {
 		return this.request<StartTaskResult>('/v1/tasks', input);
 	}
 
-	public startReview(taskId: string): Promise<StartTaskResult> {
-		return this.request(this.taskPath(taskId, 'review'), {});
+	public startReview(taskId: string, backend?: TaskBackend): Promise<StartTaskResult> {
+		return this.request(this.taskPath(taskId, 'review'), { backend });
+	}
+
+	public async startBatch(input: StartBatchInput): Promise<StartBatchResult> {
+		if (!this.sameWorkspace(input.workspaceRoot, this.workspaceRoot)) {
+			throw new Error('此工作区未连接到配置的任务服务。');
+		}
+		await this.refresh();
+		return this.request<StartBatchResult>('/v1/batches', input);
+	}
+
+	public getBatchSummary(batchId: string): Promise<BatchSummary> {
+		return this.request<BatchSummary>(`/v1/batches/${encodeURIComponent(batchId)}`);
+	}
+
+	public mergeWorktree(taskId: string) {
+		return this.request<Awaited<ReturnType<TaskManager['mergeWorktree']>>>(
+			this.taskPath(taskId, 'merge'),
+			{},
+		);
+	}
+
+	public async discardWorktree(taskId: string): Promise<void> {
+		await this.request(this.taskPath(taskId, 'discard'), {});
 	}
 
 	public readTaskDiff(taskId: string, filePath?: string, offset = 0, limit = 12_000) {

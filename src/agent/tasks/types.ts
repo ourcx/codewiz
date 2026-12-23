@@ -2,6 +2,7 @@ import type { ExecutionPermissionMode } from '../../shared/execution-permissions
 import type { TaskBackend } from '../../shared/agent-routing.js';
 
 export type TaskStatus =
+	| 'queued'
 	| 'registered'
 	| 'starting'
 	| 'running'
@@ -25,6 +26,12 @@ export function isActiveWriteTaskStatus(status: TaskStatus): boolean {
 	return ACTIVE_WRITE_TASK_STATUSES.has(status);
 }
 
+export function isReadOnlyTask(task: Pick<TaskRecord, 'reviewOf' | 'readonly'>): boolean {
+	return Boolean(task.reviewOf || task.readonly);
+}
+
+export const TASK_CONTEXT_REF_CHARS = 4_000;
+
 export interface TaskContextRef {
 	kind: 'file' | 'selection' | 'diff' | 'doc' | 'note';
 	label: string;
@@ -33,6 +40,7 @@ export interface TaskContextRef {
 	lineEnd?: number;
 	/** 未保存编辑器选区或外部资料快照，避免执行端从磁盘读到不一致内容。 */
 	snapshot?: string;
+	snapshotTruncated?: boolean;
 	source?: string;
 	dirtyEditorSnapshot?: boolean;
 }
@@ -120,17 +128,49 @@ export interface TaskEventRecord {
 	summary: string;
 }
 
+export interface TaskWorktreeInfo {
+	/** 主仓库根路径（合并回写与基线对比的宿主仓库）。 */
+	mainWorkspaceRoot: string;
+	/** 为当前并发写任务创建的隔离 git worktree 路径。 */
+	path: string;
+	/** 隔离分支名（如 codewiz/task_xxx）。 */
+	branch: string;
+	/** 创建 worktree 时的基线 commit。 */
+	baseCommit?: string;
+	/** 回写/清理状态。 */
+	status: 'active' | 'merged' | 'conflict' | 'discarded';
+	mergedAt?: number;
+	mergeError?: string;
+}
+
 export interface TaskRecord {
 	permissionMode?: ExecutionPermissionMode;
 	taskId: string;
 	workspaceRoot: string;
 	workspaceKey: string;
+	/** 当启用 worktree 隔离时，实际传给执行器的隔离目录。 */
+	executionWorkspaceRoot?: string;
+	/** 是否要求在隔离 git worktree 中执行写任务。 */
+	isolateWorktree?: boolean;
+	worktree?: TaskWorktreeInfo;
 	conversationId: string;
 	originMessageId: string;
 	dispatchKey: string;
 	backend: TaskBackend;
 	model?: string;
 	reviewOf?: string;
+	/** 只读任务（调研/分析/验收）不占用工作区写锁，允许与写任务并发执行。 */
+	readonly?: boolean;
+	/** 所属批量/DAG 编排批次 ID。 */
+	batchId?: string;
+	/** 前置依赖任务 ID 列表；所有依赖完成后才启动执行。 */
+	dependsOn?: string[];
+	/** 写任务完成后是否自动触发异构模型只读验收。 */
+	autoReview?: boolean;
+	/** 自动验收指定的执行端；缺省时自动挑选与实现端不同的可用后端。 */
+	autoReviewBackend?: TaskBackend;
+	/** 自动触发生成的验收任务 ID。 */
+	reviewTaskId?: string;
 	status: TaskStatus;
 	createdAt: number;
 	updatedAt: number;

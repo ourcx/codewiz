@@ -2,6 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { TaskManager } from './manager.js';
 import { TraexTaskExecutor } from '../executors/traex.js';
+import { PiTaskExecutor } from '../executors/pi.js';
 import { CodexTaskExecutor } from '../executors/codex/index.js';
 import { createTaskServer } from './service.js';
 
@@ -17,7 +18,7 @@ async function main() {
 	}
 	const manager = new TaskManager({
 		executor: new CodexTaskExecutor({ codexBinary: process.env.CODEWIZ_CODEX_PATH }),
-		additionalExecutors: [new TraexTaskExecutor()],
+		additionalExecutors: [new TraexTaskExecutor(), new PiTaskExecutor()],
 		storageDir: resolve(storage),
 	});
 	const server = createTaskServer(manager, workspaceRoot, process.env.CODEWIZ_TASK_TOKEN ?? '');
