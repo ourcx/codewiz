@@ -1,0 +1,79 @@
+/*
+ * Tier 1: Base Design Tokens (Scale & Primitives)
+ * Nonlinear spacing, readable type ramp with inverse line-heights, radii, typography stacks, z-index, and motion.
+ */
+
+:root {
+	/* Nonlinear spacing scale (4px base grid) */
+	--cw-space-0: 0px;
+	--cw-space-0-5: 2px;
+	--cw-space-1: 4px;
+	--cw-space-1-5: 6px;
+	--cw-space-2: 8px;
+	--cw-space-3: 12px;
+	--cw-space-4: 16px;
+	--cw-space-5: 20px;
+	--cw-space-6: 24px;
+	--cw-space-8: 32px;
+	--cw-space-10: 40px;
+	--cw-space-12: 48px;
+
+	/* Typography scale (dense in the 11-16px UI reading zone) */
+	--cw-text-xs: 11px;
+	--cw-text-sm: 12.5px;
+	--cw-text-base: 13.5px;
+	--cw-text-md: 14.5px;
+	--cw-text-lg: 16px;
+	--cw-text-xl: 20px;
+	--cw-text-2xl: 26px;
+
+	/* Line-heights (inversely proportional to font size) */
+	--cw-leading-none: 1;
+	--cw-leading-tight: 1.2;
+	--cw-leading-snug: 1.4;
+	--cw-leading-normal: 1.55;
+	--cw-leading-relaxed: 1.65;
+
+	/* Font weights (deliberate 2-3 weight hierarchy) */
+	--cw-weight-regular: 400;
+	--cw-weight-medium: 500;
+	--cw-weight-semibold: 600;
+	--cw-weight-bold: 700;
+
+	/* Font stacks */
+	--cw-font-sans:
+		-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC',
+		'Hiragino Sans GB', 'Segoe UI', sans-serif;
+	--cw-font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, 'Cascadia Mono', monospace;
+
+	/* Radii */
+	--cw-radius-xs: 4px;
+	--cw-radius-sm: 6px;
+	--cw-radius-md: 8px;
+	--cw-radius-lg: 12px;
+	--cw-radius-xl: 16px;
+	--cw-radius-full: 9999px;
+
+	/* Z-index layers */
+	--cw-z-base: 0;
+	--cw-z-sticky: 10;
+	--cw-z-popover: 30;
+	--cw-z-drawer: 40;
+	--cw-z-modal: 50;
+	--cw-z-toast: 60;
+	--cw-z-overlay: 70;
+
+	/* Motion (snappy, non-bouncy Linear quint curve) */
+	--cw-duration-fast: 140ms;
+	--cw-duration-normal: 220ms;
+	--cw-duration-slow: 340ms;
+	--cw-ease: cubic-bezier(0.22, 1, 0.36, 1);
+	--cw-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+
+	/* Focus & layout dimensions */
+	--cw-ring-width: 2px;
+	--cw-topbar-height: 46px;
+	--cw-rail-width: 208px;
+	--cw-inspector-width: 292px;
+	--cw-touch-target-min: 40px;
+}

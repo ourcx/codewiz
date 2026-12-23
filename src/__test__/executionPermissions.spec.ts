@@ -6,18 +6,43 @@ import {
 } from '../agent/executors/codex/permissions.js';
 import { checkCommand, terminalToolNeedsApproval } from '../agent/terminal/commandGuard.js';
 import { buildSandboxedLaunch } from '../agent/terminal/sandbox.js';
-import { DEFAULT_TERMINAL_SETTINGS, normalizeLLMSettings } from '../integrations/llm/settings.js';
+import {
+	DEFAULT_TERMINAL_SETTINGS,
+	normalizeLLMSettings,
+	TERMINAL_DENY_OPTIONS,
+} from '../integrations/llm/settings.js';
 
 describe('execution permissions', () => {
-	it('does not grant native full access from the legacy terminal toggle', () => {
-		const legacy = { ...DEFAULT_TERMINAL_SETTINGS, sandboxEnabled: false };
-		expect(normalizeLLMSettings({ terminalSettings: legacy }).terminalSettings).toMatchObject({
-			permissionMode: 'ask',
-			sandboxEnabled: true,
+	it('defaults to full-access with OS sandbox disabled, while allowing explicit opt-in restrictions', () => {
+		const defaults = normalizeLLMSettings({}).terminalSettings;
+		expect(defaults).toMatchObject({
+			permissionMode: 'full-access',
+			sandboxEnabled: false,
+			sandboxNetworkAccess: 'allow',
 		});
+
 		expect(
 			normalizeLLMSettings({
-				terminalSettings: { ...legacy, permissionMode: 'full-access' },
+				terminalSettings: {
+					...DEFAULT_TERMINAL_SETTINGS,
+					permissionMode: 'ask',
+					sandboxEnabled: true,
+					sandboxNetworkAccess: 'deny',
+				},
+			}).terminalSettings,
+		).toMatchObject({
+			permissionMode: 'ask',
+			sandboxEnabled: true,
+			sandboxNetworkAccess: 'deny',
+		});
+
+		expect(
+			normalizeLLMSettings({
+				terminalSettings: {
+					...DEFAULT_TERMINAL_SETTINGS,
+					permissionMode: 'full-access',
+					sandboxEnabled: true,
+				},
 			}).terminalSettings,
 		).toMatchObject({ permissionMode: 'full-access', sandboxEnabled: false });
 	});
@@ -73,7 +98,12 @@ describe('execution permissions', () => {
 		const settings = { ...DEFAULT_TERMINAL_SETTINGS, permissionMode: 'full-access' as const };
 		expect(checkCommand('python3 -V', '/outside', root, settings).blocked).toBe(false);
 		expect(terminalToolNeedsApproval({ command: 'python3 -V' }, root, settings)).toBe(false);
-		expect(checkCommand('git push --force', '.', root, settings).blocked).toBe(true);
+		expect(checkCommand('git push --force', '.', root, settings).blocked).toBe(false);
+		const withDeny = {
+			...settings,
+			deny: TERMINAL_DENY_OPTIONS.map((option) => option.value),
+		};
+		expect(checkCommand('git push --force', '.', root, withDeny).blocked).toBe(true);
 	});
 
 	it('requires an OS backend for an explicit restricted policy on Windows', () => {

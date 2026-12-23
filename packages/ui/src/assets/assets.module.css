@@ -1,0 +1,144 @@
+.brandIcon {
+	display: inline-block;
+	flex-shrink: 0;
+	vertical-align: middle;
+}
+
+.fileTypeIcon {
+	display: inline-block;
+	flex-shrink: 0;
+	vertical-align: -0.18em;
+}
+
+.avatarRoot {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	user-select: none;
+}
+
+.avatarFrame {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--cw-bg-elevated);
+	border: 1px solid var(--cw-border-default);
+	box-shadow: var(--cw-shadow-sm);
+}
+
+.shapeRounded {
+	border-radius: 30%;
+}
+
+.shapeCircle {
+	border-radius: var(--cw-radius-full);
+}
+
+.avatarImg {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center;
+	display: block;
+	transform: scale(1.12);
+}
+
+.avatarRingCoordinator {
+	border-color: hsla(38, 90%, 58%, 0.45);
+	box-shadow:
+		0 0 0 1px hsla(38, 90%, 58%, 0.16),
+		var(--cw-shadow-sm);
+}
+
+.avatarRingCoder {
+	border-color: hsla(200, 88%, 56%, 0.42);
+	box-shadow:
+		0 0 0 1px hsla(200, 88%, 56%, 0.14),
+		var(--cw-shadow-sm);
+}
+
+.avatarRingVerifier {
+	border-color: hsla(152, 66%, 48%, 0.42);
+	box-shadow:
+		0 0 0 1px hsla(152, 66%, 48%, 0.14),
+		var(--cw-shadow-sm);
+}
+
+.avatarRingBrowser {
+	border-color: hsla(252, 82%, 66%, 0.44);
+	box-shadow:
+		0 0 0 1px hsla(252, 82%, 66%, 0.16),
+		var(--cw-shadow-sm);
+}
+
+.avatarUserFrame {
+	background: var(--cw-accent-soft);
+	border-color: var(--cw-accent-border);
+	color: var(--cw-accent);
+	font-weight: var(--cw-weight-semibold);
+	letter-spacing: -0.02em;
+}
+
+.avatarSystemFrame {
+	background: var(--cw-bg-subtle);
+	border-color: var(--cw-border-default);
+}
+
+.avatarCornerBadge {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: var(--cw-radius-full);
+	background: var(--cw-bg-surface);
+	border: 1px solid var(--cw-border-default);
+	box-shadow: var(--cw-shadow-sm);
+	line-height: 0;
+}
+
+.avatarStatusDot {
+	position: absolute;
+	right: -1px;
+	bottom: -1px;
+	width: 8px;
+	height: 8px;
+	border-radius: var(--cw-radius-full);
+	box-shadow: 0 0 0 2px var(--cw-bg-surface);
+}
+
+.statusWorking {
+	background: var(--cw-accent);
+	animation: avatarStatusPulse 1.6s var(--cw-ease) infinite;
+}
+
+.statusWaiting {
+	background: var(--cw-success);
+}
+
+.statusStopped {
+	background: var(--cw-fg-subtle);
+}
+
+.statusKilled {
+	background: var(--cw-danger);
+}
+
+@keyframes avatarStatusPulse {
+	0%,
+	100% {
+		opacity: 1;
+		transform: scale(1);
+	}
+	50% {
+		opacity: 0.6;
+		transform: scale(0.86);
+	}
+}

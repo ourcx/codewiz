@@ -1,0 +1,165 @@
+/*
+ * Tier 3 Adapter: VS Code Webview Theme Bridge
+ * THIS IS THE ONLY FILE IN @codewiz/ui ALLOWED TO REFERENCE --vscode-* VARIABLES.
+ * Maps VS Code theme CSS variables onto --cw-* semantic tokens with safe fallbacks.
+ */
+
+:root[data-theme='vscode'] {
+	--cw-font-sans: var(
+		--vscode-font-family,
+		-apple-system,
+		BlinkMacSystemFont,
+		system-ui,
+		sans-serif
+	);
+	--cw-font-mono: var(--vscode-editor-font-family, Menlo, Monaco, Consolas, monospace);
+	--cw-text-base: var(--vscode-font-size, 13px);
+
+	/* Surfaces */
+	--cw-bg-canvas: var(
+		--vscode-sideBar-background,
+		var(--vscode-editor-background, hsl(222, 22%, 9%))
+	);
+	--cw-bg-surface: var(
+		--vscode-editorWidget-background,
+		var(--vscode-editor-background, hsl(222, 19%, 12%))
+	);
+	--cw-bg-elevated: var(
+		--vscode-dropdown-background,
+		var(--vscode-editorWidget-background, hsl(222, 17%, 15%))
+	);
+	--cw-bg-subtle: var(--vscode-editor-background, hsl(222, 16%, 14%));
+	--cw-bg-input: var(
+		--vscode-input-background,
+		var(--vscode-editor-background, hsl(222, 20%, 10%))
+	);
+	--cw-bg-hover: var(
+		--vscode-list-hoverBackground,
+		var(--vscode-toolbar-hoverBackground, hsl(222, 16%, 18%))
+	);
+	--cw-bg-active: var(
+		--vscode-list-activeSelectionBackground,
+		var(--vscode-list-hoverBackground, hsl(222, 16%, 22%))
+	);
+	--cw-bg-selected: var(
+		--vscode-list-inactiveSelectionBackground,
+		var(--vscode-list-hoverBackground, hsl(216, 36%, 20%))
+	);
+	--cw-bg-code: var(
+		--vscode-textCodeBlock-background,
+		var(--vscode-editor-background, hsl(222, 22%, 11%))
+	);
+
+	/* Foregrounds */
+	--cw-fg-primary: var(--vscode-foreground, var(--vscode-editor-foreground, hsl(218, 22%, 92%)));
+	--cw-fg-secondary: var(--vscode-input-foreground, var(--vscode-foreground, hsl(218, 14%, 74%)));
+	--cw-fg-muted: var(--vscode-descriptionForeground, hsl(218, 11%, 56%));
+	--cw-fg-subtle: color-mix(
+		in srgb,
+		var(--vscode-descriptionForeground, hsl(218, 11%, 56%)) 76%,
+		transparent
+	);
+	--cw-fg-on-accent: var(--vscode-button-foreground, hsl(216, 30%, 98%));
+	--cw-fg-on-danger: var(--vscode-button-foreground, hsl(0, 30%, 98%));
+
+	/* Borders & focus */
+	--cw-border-subtle: color-mix(
+		in srgb,
+		var(--vscode-panel-border, hsl(218, 12%, 30%)) 60%,
+		transparent
+	);
+	--cw-border-default: var(--vscode-panel-border, hsl(218, 12%, 30%));
+	--cw-border-strong: var(--vscode-focusBorder, var(--vscode-panel-border, hsl(218, 14%, 42%)));
+	--cw-ring-focus: var(--vscode-focusBorder, hsl(212, 90%, 64%));
+
+	/* Brand & semantic status */
+	--cw-accent: var(
+		--vscode-button-background,
+		var(--vscode-textLink-foreground, hsl(212, 86%, 58%))
+	);
+	--cw-accent-hover: var(
+		--vscode-button-hoverBackground,
+		var(--vscode-textLink-foreground, hsl(212, 88%, 64%))
+	);
+	--cw-accent-soft: color-mix(
+		in srgb,
+		var(--vscode-textLink-foreground, var(--vscode-button-background, hsl(212, 86%, 58%))) 14%,
+		transparent
+	);
+	--cw-accent-border: color-mix(
+		in srgb,
+		var(--vscode-textLink-foreground, var(--vscode-button-background, hsl(212, 86%, 58%))) 38%,
+		transparent
+	);
+
+	--cw-info: var(--vscode-textLink-foreground, hsl(202, 84%, 60%));
+	--cw-info-soft: color-mix(
+		in srgb,
+		var(--vscode-textLink-foreground, hsl(202, 84%, 60%)) 14%,
+		transparent
+	);
+	--cw-info-border: color-mix(
+		in srgb,
+		var(--vscode-textLink-foreground, hsl(202, 84%, 60%)) 36%,
+		transparent
+	);
+
+	--cw-success: var(--vscode-testing-iconPassed, hsl(154, 56%, 52%));
+	--cw-success-soft: color-mix(
+		in srgb,
+		var(--vscode-testing-iconPassed, hsl(154, 56%, 52%)) 14%,
+		transparent
+	);
+	--cw-success-border: color-mix(
+		in srgb,
+		var(--vscode-testing-iconPassed, hsl(154, 56%, 52%)) 36%,
+		transparent
+	);
+
+	--cw-warning: var(--vscode-editorWarning-foreground, hsl(38, 86%, 60%));
+	--cw-warning-soft: color-mix(
+		in srgb,
+		var(--vscode-editorWarning-foreground, hsl(38, 86%, 60%)) 14%,
+		transparent
+	);
+	--cw-warning-border: color-mix(
+		in srgb,
+		var(--vscode-editorWarning-foreground, hsl(38, 86%, 60%)) 38%,
+		transparent
+	);
+
+	--cw-danger: var(--vscode-errorForeground, hsl(2, 78%, 62%));
+	--cw-danger-hover: color-mix(in srgb, var(--vscode-errorForeground, hsl(2, 78%, 62%)) 88%, white);
+	--cw-danger-soft: color-mix(
+		in srgb,
+		var(--vscode-errorForeground, hsl(2, 78%, 62%)) 14%,
+		transparent
+	);
+	--cw-danger-border: color-mix(
+		in srgb,
+		var(--vscode-errorForeground, hsl(2, 78%, 62%)) 40%,
+		transparent
+	);
+
+	/* Scrollbar */
+	--cw-scrollbar-thumb: var(--vscode-scrollbarSlider-background, hsla(218, 16%, 72%, 0.24));
+	--cw-scrollbar-thumb-hover: var(
+		--vscode-scrollbarSlider-hoverBackground,
+		hsla(218, 16%, 72%, 0.4)
+	);
+
+	/* Terminal */
+	--cw-term-bg: var(
+		--vscode-terminal-background,
+		var(--vscode-editor-background, hsl(222, 24%, 8%))
+	);
+	--cw-term-fg: var(
+		--vscode-terminal-foreground,
+		var(--vscode-editor-foreground, hsl(218, 16%, 84%))
+	);
+	--cw-term-cursor: var(
+		--vscode-terminalCursor-foreground,
+		var(--vscode-editor-foreground, hsl(218, 22%, 90%))
+	);
+	--cw-term-selection: var(--vscode-terminal-selectionBackground, hsla(212, 68%, 48%, 0.4));
+}

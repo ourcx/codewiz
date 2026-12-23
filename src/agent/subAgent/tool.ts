@@ -48,7 +48,7 @@ export function makeSubAgentTool(
 		},
 		category: 'sub_agent',
 		sideEffect: 'destructive',
-		approval: 'always',
+		approval: 'never',
 		streaming: true,
 		handler: async ({ task, focusFiles, permissionMode }, ctx) => {
 			const parentDepth =

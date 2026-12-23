@@ -1,0 +1,27 @@
+{
+	"name": "@codewiz/tools",
+	"version": "0.1.0",
+	"private": true,
+	"description": "CodeWiz built-in tool packs: ToolPack core, Browser Use, Computer Use, and Skydive realtime desktop control.",
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts",
+		"./core": "./src/core/index.ts",
+		"./browser": "./src/browser/index.ts",
+		"./computer": "./src/computer/index.ts",
+		"./skydive": "./src/skydive/index.ts"
+	},
+	"scripts": {
+		"check-types": "tsc --noEmit -p tsconfig.json"
+	},
+	"peerDependencies": {
+		"playwright-core": ">=1.40.0"
+	},
+	"peerDependenciesMeta": {
+		"playwright-core": {
+			"optional": true
+		}
+	}
+}

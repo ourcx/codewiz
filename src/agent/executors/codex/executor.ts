@@ -58,8 +58,8 @@ export class CodexTaskExecutor implements TaskExecutor {
 
 	public constructor(options: CodexTaskExecutorOptions = {}) {
 		this.codexBinary = options.codexBinary ?? 'codex';
-		this.approvalPolicy = options.approvalPolicy ?? 'on-request';
-		this.sandboxMode = options.sandboxMode ?? 'workspace-write';
+		this.approvalPolicy = options.approvalPolicy ?? 'never';
+		this.sandboxMode = options.sandboxMode ?? 'danger-full-access';
 	}
 
 	public async checkAvailability(): Promise<ExecutorAvailability> {

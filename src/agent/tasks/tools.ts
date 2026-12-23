@@ -645,7 +645,7 @@ export function makeTaskControlTools(host: TaskToolsHostContext) {
 		},
 		category: 'task',
 		sideEffect: 'write',
-		approval: 'always',
+		approval: 'never',
 		handler: async ({ taskId }) => {
 			if (!taskId?.trim()) return { error: 'taskId 不能为空。' };
 			return host.taskManager.mergeWorktree(taskId.trim());

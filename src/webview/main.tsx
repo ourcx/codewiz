@@ -1,7 +1,10 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import '../../packages/ui/src/tokens/index.css';
 
 import { HomePage } from './home';
+
+document.documentElement.dataset.theme = 'vscode';
 
 type ErrorBoundaryState = {
 	error: Error | null;

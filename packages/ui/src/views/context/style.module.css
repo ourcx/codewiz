@@ -1,0 +1,107 @@
+.root {
+	display: flex;
+	flex-direction: column;
+	gap: var(--cw-space-4);
+	padding: var(--cw-space-4);
+	min-width: 0;
+}
+
+.rowList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--cw-space-2);
+}
+
+.itemRow {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--cw-space-3);
+	padding: var(--cw-space-2) var(--cw-space-3);
+	border: 1px solid var(--cw-border-subtle);
+	border-radius: var(--cw-radius-sm);
+	background: var(--cw-bg-subtle);
+	min-width: 0;
+}
+
+.itemMain {
+	display: flex;
+	flex-direction: column;
+	gap: var(--cw-space-1);
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.itemTitleRow {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--cw-space-1-5);
+}
+
+.itemTitle {
+	font-size: var(--cw-text-sm);
+	font-weight: var(--cw-weight-semibold);
+	color: var(--cw-fg-primary);
+	word-break: break-all;
+}
+
+.itemMeta {
+	font-size: var(--cw-text-xs);
+	color: var(--cw-fg-muted);
+	word-break: break-all;
+}
+
+.preview {
+	margin: 0;
+	padding: var(--cw-space-1-5) var(--cw-space-2);
+	max-height: 120px;
+	overflow: auto;
+	border-radius: var(--cw-radius-xs);
+	background: var(--cw-bg-code);
+	color: var(--cw-fg-secondary);
+	font-family: var(--cw-font-mono);
+	font-size: var(--cw-text-xs);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.ruleToggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--cw-space-2);
+	cursor: pointer;
+}
+
+.memoryForm {
+	display: grid;
+	grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.3fr) auto;
+	gap: var(--cw-space-2);
+	align-items: end;
+}
+
+@media (max-width: 560px) {
+	.memoryForm {
+		grid-template-columns: 1fr;
+	}
+}
+
+.envGrid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: var(--cw-space-2) var(--cw-space-4);
+	margin: 0;
+}
+
+.envGrid dt {
+	font-size: var(--cw-text-xs);
+	color: var(--cw-fg-muted);
+}
+
+.envGrid dd {
+	margin: 2px 0 0;
+	font-family: var(--cw-font-mono);
+	font-size: var(--cw-text-xs);
+	color: var(--cw-fg-primary);
+	word-break: break-all;
+}

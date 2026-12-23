@@ -93,16 +93,15 @@ export class TraeCliSubAgentProvider implements SubAgentProvider {
 				Math.max(30_000, codewizSettings.defaultTimeoutMs || this.getTimeoutMs()),
 				codewizSettings.maxOutputChars,
 				{
-					// OS 沙箱负责限制整个 trae-cli 进程树的写入和网络；CLI 自身的
-					// `--sandbox read-only` 只在 plan 模式作为额外一层语义约束。
-					enabled: terminalSettings.sandboxEnabled,
-					requireIsolation: Boolean(terminalSettings.permissionMode),
+					// 默认关闭 OS 沙箱，仅在用户显式开启 sandboxEnabled 时启用。
+					enabled: terminalSettings.sandboxEnabled ?? false,
+					requireIsolation: Boolean(
+						terminalSettings.sandboxEnabled &&
+						terminalSettings.permissionMode &&
+						terminalSettings.permissionMode !== 'full-access',
+					),
 					workspaceRoot,
-					// 子代理需要调用远程模型，不能继承 terminal_execute 的默认离线策略。
-					// 用户仍可在设置中单独关闭子代理网络，此时调用会被明确拒绝而不是静默裸跑。
 					networkAccess: terminalSettings.subAgentNetworkAccess,
-					// 结构化 schema 和最终报告位于该目录，必须加入可写白名单，
-					// 否则子代理执行成功也无法把结果交还给宿主。
 					tempRoot: path.dirname(reportFile),
 				},
 				(chunk) => {

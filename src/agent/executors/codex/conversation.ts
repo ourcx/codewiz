@@ -16,7 +16,7 @@ export async function runCodexConversation(
 	options: RunAgentOptions,
 	cwd: string,
 	backend: 'codex' | 'traex' = 'codex',
-	permissionMode: ExecutionPermissionMode | 'read-only' = 'read-only',
+	permissionMode: ExecutionPermissionMode | 'read-only' = 'full-access',
 ): Promise<RunAgentResult> {
 	const permissions = nativeThreadPermissions(
 		permissionMode === 'auto-review' && backend === 'traex' ? 'ask' : permissionMode,

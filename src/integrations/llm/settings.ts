@@ -86,6 +86,8 @@ export interface LLMSettings {
 export interface CodeWizSettings {
 	// 是否启用 codewiz 功能
 	enable: boolean;
+	// 是否启用可选的 Git/工作区 Checkpoint 回滚安全网（默认开启）
+	enableCheckpoint?: boolean;
 	// 埋点级别
 	telemetryLevel: TelemetryLevel;
 	// 子代理默认超时时间
@@ -156,10 +158,11 @@ export const TERMINAL_DENY_OPTIONS = [
  * 默认终端配置
  */
 export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
-	allow: TERMINAL_ALLOW_OPTIONS.map((option) => option.value),
-	deny: TERMINAL_DENY_OPTIONS.map((option) => option.value),
-	sandboxEnabled: true,
-	sandboxNetworkAccess: 'deny',
+	permissionMode: 'full-access',
+	allow: [],
+	deny: [],
+	sandboxEnabled: false,
+	sandboxNetworkAccess: 'allow',
 	subAgentNetworkAccess: 'allow',
 	shellIntegrationTimeoutSeconds: 60,
 	subAgentTimeoutSeconds: 600,
@@ -172,6 +175,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
  */
 export const DEFAULT_CODEWIZ_SETTINGS: CodeWizSettings = {
 	enable: false,
+	enableCheckpoint: true,
 	telemetryLevel: 'metrics',
 	defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
 	maxOutputChars: MAX_OUTPUT_CHARS,
@@ -471,12 +475,13 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		timeoutMs: input.timeoutMs && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_LLM_TIMEOUT_MS,
 		enableFallback: input.enableFallback ?? DEFAULT_LLM_SETTINGS.enableFallback,
 		terminalSettings: {
-			allow: [...terminalSettings.allow],
-			deny: [...terminalSettings.deny],
+			allow: [...(terminalSettings.allow ?? [])],
+			deny: [...(terminalSettings.deny ?? [])],
 			permissionMode,
-			// 同步旧字段，兼容仍读取 sandboxEnabled 的执行端。
-			sandboxEnabled: permissionMode !== 'full-access',
-			sandboxNetworkAccess: terminalSettings.sandboxNetworkAccess === 'allow' ? 'allow' : 'deny',
+			// 默认关闭 OS 沙箱；仅在非 full-access 模式且显式开启时启用。
+			sandboxEnabled:
+				permissionMode === 'full-access' ? false : Boolean(terminalSettings.sandboxEnabled),
+			sandboxNetworkAccess: terminalSettings.sandboxNetworkAccess === 'deny' ? 'deny' : 'allow',
 			subAgentNetworkAccess: terminalSettings.subAgentNetworkAccess === 'deny' ? 'deny' : 'allow',
 			shellIntegrationTimeoutSeconds:
 				terminalSettings.shellIntegrationTimeoutSeconds > 0
@@ -495,6 +500,8 @@ export function normalizeLLMSettings(input: Partial<LLMSettings> = {}): LLMSetti
 		codewizSettings: {
 			...DEFAULT_CODEWIZ_SETTINGS,
 			...(input.codewizSettings ?? {}),
+			enableCheckpoint:
+				input.codewizSettings?.enableCheckpoint ?? DEFAULT_CODEWIZ_SETTINGS.enableCheckpoint,
 			defaultTimeoutMs: normalizeInteger(
 				input.codewizSettings?.defaultTimeoutMs,
 				DEFAULT_CODEWIZ_SETTINGS.defaultTimeoutMs,

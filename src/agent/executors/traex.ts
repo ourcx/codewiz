@@ -53,9 +53,9 @@ export class TraexTaskExecutor implements TaskExecutor {
 				'--sandbox',
 				isReadOnlyTask(task)
 					? 'read-only'
-					: task.permissionMode === 'full-access'
-						? 'danger-full-access'
-						: 'workspace-write',
+					: task.permissionMode && task.permissionMode !== 'full-access'
+						? 'workspace-write'
+						: 'danger-full-access',
 				...(model ? ['--model', model] : []),
 				'--skip-git-repo-check',
 				'--color',

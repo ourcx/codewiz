@@ -1,0 +1,30 @@
+{
+	"name": "@codewiz/shared",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"default": "./src/index.ts"
+		},
+		"./swarm": {
+			"types": "./src/swarm.ts",
+			"default": "./src/swarm.ts"
+		},
+		"./context-hub": {
+			"types": "./src/context-hub.ts",
+			"default": "./src/context-hub.ts"
+		},
+		"./daemon-protocol": {
+			"types": "./src/daemon-protocol.ts",
+			"default": "./src/daemon-protocol.ts"
+		},
+		"./tools": {
+			"types": "./src/tools.ts",
+			"default": "./src/tools.ts"
+		}
+	}
+}

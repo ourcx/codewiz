@@ -358,9 +358,20 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 				() => this.buildSubAgentSharedContext(),
 			),
 		);
-		// 终端工具
+		// 终端工具（通过可选回调注入 VS Code 工作区与审批弹窗，解耦核心工具对 vscode 的强依赖）
 		this.toolRegistry.register(
-			makeTerminalTool(() => this.getSettings().then((settings) => settings.terminalSettings)),
+			makeTerminalTool(() => this.getSettings().then((settings) => settings.terminalSettings), {
+				getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+				requestApproval: async (command) => {
+					const ok = await vscode.window.showWarningMessage(
+						`AI 请求执行终端命令：${command}`,
+						{ modal: true },
+						'允许',
+						'拒绝',
+					);
+					return ok === '允许';
+				},
+			}),
 		);
 		//// TODO 这里有一个控制整个agent的工具，很多基础配置要从这里拿到
 		// this.toolRegistry.register(
@@ -1182,7 +1193,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 		const terminalSettings = {
 			...savedSettings.terminalSettings,
 			permissionMode: executionPermissionMode,
-			sandboxEnabled: executionPermissionMode !== 'full-access',
+			sandboxEnabled:
+				executionPermissionMode !== 'full-access' && savedSettings.terminalSettings.sandboxEnabled,
 		};
 		const route = message.execution ?? preferred?.execution;
 		const execution: ExecutionRoute = route === 'self' || isTaskBackend(route) ? route : 'auto';
@@ -1253,7 +1265,8 @@ class CodeWizSidebarProvider implements vscode.WebviewViewProvider {
 			? await this.taskManager.getActiveWriteTaskForWorkspace(workspaceRoot).catch(() => true)
 			: undefined;
 		let checkpointCreatedForTurn = false;
-		if (workspaceRoot && !activeWriteTask && !evidenceOnly) {
+		const checkpointEnabled = savedSettings.codewizSettings.enableCheckpoint !== false;
+		if (checkpointEnabled && workspaceRoot && !activeWriteTask && !evidenceOnly) {
 			this.turnBoundaries.set(chatId, {
 				messageCount: this.chatMessages.length,
 				toolExecutionCount: this.toolExecutions.length,

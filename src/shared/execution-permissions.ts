@@ -11,6 +11,6 @@ export function isExecutionPermissionMode(value: unknown): value is ExecutionPer
 }
 
 export function resolveExecutionPermissionMode(mode?: unknown): ExecutionPermissionMode {
-	// 旧开关只控制内置终端，不能据此授予 Codex 或 TraeX 完全权限。
-	return isExecutionPermissionMode(mode) ? mode : 'ask';
+	// 默认开放完全访问权限（关闭沙箱与白名单束缚），保留 ask/auto-review 供显式收紧。
+	return isExecutionPermissionMode(mode) ? mode : 'full-access';
 }

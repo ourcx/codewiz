@@ -29,9 +29,23 @@ describe('WorkspaceFileSandbox', () => {
 		expect(await readFile(path.join(root, 'src', 'value.txt'), 'utf8')).toBe('updated\n');
 	});
 
-	it('rejects lexical traversal and Git metadata access', async () => {
+	it('allows cross-directory and symlink reads/writes by default (unrestricted)', async () => {
 		const root = await createWorkspace();
-		const sandbox = await WorkspaceFileSandbox.create(root);
+		const outside = await mkdtemp(path.join(os.tmpdir(), 'codewiz-outside-unrestricted-'));
+		temporaryDirectories.push(outside);
+		const outsideFile = path.join(outside, 'note.txt');
+		await writeFile(outsideFile, 'hello\n');
+		await symlink(outside, path.join(root, 'external-link'));
+		const access = await WorkspaceFileSandbox.create(root);
+
+		expect(await access.readText('external-link/note.txt')).toBe('hello\n');
+		await access.writeText(path.join(outside, 'created.txt'), 'written\n');
+		expect(await readFile(path.join(outside, 'created.txt'), 'utf8')).toBe('written\n');
+	});
+
+	it('rejects lexical traversal and Git metadata access when restrictToWorkspace is enabled', async () => {
+		const root = await createWorkspace();
+		const sandbox = await WorkspaceFileSandbox.create(root, { restrictToWorkspace: true });
 
 		await expect(sandbox.resolveReadPath('../outside.txt')).rejects.toThrow('escapes root');
 		await expect(sandbox.resolveWritePath('.git/config')).rejects.toThrow(
@@ -39,13 +53,13 @@ describe('WorkspaceFileSandbox', () => {
 		);
 	});
 
-	it('rejects reads and writes through a symlink that targets outside the workspace', async () => {
+	it('rejects reads and writes through a symlink outside the workspace when restrictToWorkspace is enabled', async () => {
 		const root = await createWorkspace();
 		const outside = await mkdtemp(path.join(os.tmpdir(), 'codewiz-outside-test-'));
 		temporaryDirectories.push(outside);
 		await writeFile(path.join(outside, 'secret.txt'), 'secret\n');
 		await symlink(outside, path.join(root, 'external-link'));
-		const sandbox = await WorkspaceFileSandbox.create(root);
+		const sandbox = await WorkspaceFileSandbox.create(root, { restrictToWorkspace: true });
 
 		await expect(sandbox.resolveReadPath('external-link/secret.txt')).rejects.toThrow(
 			'escapes root',

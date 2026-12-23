@@ -1,0 +1,152 @@
+/*
+ * Tier 2: Semantic Design Tokens & Base Document Rules
+ * Components may ONLY reference --cw-* tokens defined here and in base.css.
+ * Concrete theme palettes are supplied by theme-dark.css, theme-light.css, and theme-vscode.css.
+ */
+
+:root {
+	/* Surfaces (dark defaults as safe fallback if no data-theme attribute is set yet) */
+	--cw-bg-canvas: hsl(225, 16%, 7%);
+	--cw-bg-rail: hsl(225, 15%, 9.5%);
+	--cw-bg-surface: hsl(225, 14%, 11%);
+	--cw-bg-elevated: hsl(222, 17%, 15%);
+	--cw-bg-subtle: hsl(222, 16%, 14%);
+	--cw-bg-input: hsl(222, 20%, 10%);
+	--cw-bg-hover: hsl(222, 16%, 18%);
+	--cw-bg-active: hsl(222, 16%, 22%);
+	--cw-bg-selected: hsl(216, 36%, 20%);
+	--cw-bg-code: hsl(222, 22%, 11%);
+	--cw-bg-backdrop: hsla(222, 30%, 4%, 0.6);
+	--cw-canvas-glow: none;
+	--cw-composer-aura: linear-gradient(
+		180deg,
+		hsla(214, 92%, 64%, 0.18) 0%,
+		hsla(214, 92%, 64%, 0.04) 36%,
+		transparent 100%
+	);
+	--cw-composer-border: hsla(214, 84%, 64%, 0.38);
+	--cw-card-highlight: inset 0 1px 0 hsla(220, 30%, 96%, 0.065);
+
+	/* Foregrounds (3-step contrast hierarchy) */
+	--cw-fg-primary: hsl(218, 22%, 92%);
+	--cw-fg-secondary: hsl(218, 14%, 74%);
+	--cw-fg-muted: hsl(218, 11%, 56%);
+	--cw-fg-subtle: hsl(218, 10%, 44%);
+	--cw-fg-on-accent: hsl(216, 30%, 98%);
+	--cw-fg-on-danger: hsl(0, 30%, 98%);
+
+	/* Borders & focus */
+	--cw-border-subtle: hsla(218, 20%, 82%, 0.08);
+	--cw-border-default: hsla(218, 20%, 82%, 0.14);
+	--cw-border-strong: hsla(218, 20%, 82%, 0.24);
+	--cw-ring-focus: hsl(212, 90%, 64%);
+
+	/* Brand & semantic status */
+	--cw-accent: hsl(212, 86%, 58%);
+	--cw-accent-hover: hsl(212, 88%, 64%);
+	--cw-accent-soft: hsla(212, 86%, 58%, 0.14);
+	--cw-accent-border: hsla(212, 86%, 58%, 0.38);
+
+	--cw-info: hsl(202, 84%, 60%);
+	--cw-info-soft: hsla(202, 84%, 60%, 0.14);
+	--cw-info-border: hsla(202, 84%, 60%, 0.36);
+
+	--cw-success: hsl(154, 56%, 52%);
+	--cw-success-soft: hsla(154, 56%, 52%, 0.14);
+	--cw-success-border: hsla(154, 56%, 52%, 0.36);
+
+	--cw-warning: hsl(38, 86%, 60%);
+	--cw-warning-soft: hsla(38, 86%, 60%, 0.14);
+	--cw-warning-border: hsla(38, 86%, 60%, 0.38);
+
+	--cw-danger: hsl(2, 78%, 62%);
+	--cw-danger-hover: hsl(2, 82%, 68%);
+	--cw-danger-soft: hsla(2, 78%, 62%, 0.14);
+	--cw-danger-border: hsla(2, 78%, 62%, 0.4);
+
+	/* Elevation (top-lit ambient + contact shadow) */
+	--cw-shadow-sm: 0 1px 2px hsla(222, 40%, 3%, 0.35), 0 1px 1px hsla(222, 40%, 3%, 0.2);
+	--cw-shadow-md: 0 6px 16px hsla(222, 40%, 3%, 0.42), 0 2px 4px hsla(222, 40%, 3%, 0.24);
+	--cw-shadow-lg: 0 16px 40px hsla(222, 40%, 3%, 0.52), 0 4px 10px hsla(222, 40%, 3%, 0.28);
+
+	/* Scrollbar */
+	--cw-scrollbar-thumb: hsla(218, 16%, 72%, 0.24);
+	--cw-scrollbar-thumb-hover: hsla(218, 16%, 72%, 0.4);
+
+	/* Terminal palette (consumed by ReadonlyTerminal / xterm) */
+	--cw-term-bg: hsl(222, 24%, 8%);
+	--cw-term-fg: hsl(218, 16%, 84%);
+	--cw-term-cursor: hsl(218, 22%, 90%);
+	--cw-term-selection: hsla(212, 68%, 48%, 0.4);
+	--cw-term-black: hsl(222, 24%, 8%);
+	--cw-term-bright-black: hsl(218, 10%, 48%);
+	--cw-term-red: hsl(2, 80%, 66%);
+	--cw-term-bright-red: hsl(2, 88%, 74%);
+	--cw-term-green: hsl(142, 62%, 64%);
+	--cw-term-bright-green: hsl(142, 70%, 76%);
+	--cw-term-yellow: hsl(40, 76%, 54%);
+	--cw-term-bright-yellow: hsl(40, 82%, 64%);
+	--cw-term-blue: hsl(212, 92%, 66%);
+	--cw-term-bright-blue: hsl(212, 94%, 75%);
+	--cw-term-magenta: hsl(268, 86%, 76%);
+	--cw-term-bright-magenta: hsl(268, 90%, 84%);
+	--cw-term-cyan: hsl(186, 74%, 66%);
+	--cw-term-bright-cyan: hsl(186, 84%, 78%);
+	--cw-term-white: hsl(218, 16%, 84%);
+	--cw-term-bright-white: hsl(218, 28%, 94%);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+	padding: 0;
+}
+
+body {
+	font-family: var(--cw-font-sans);
+	font-size: var(--cw-text-base);
+	line-height: var(--cw-leading-normal);
+	color: var(--cw-fg-primary);
+	background: var(--cw-bg-canvas);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+	font: inherit;
+	color: inherit;
+}
+
+code,
+pre,
+kbd,
+samp {
+	font-family: var(--cw-font-mono);
+}
+
+:focus-visible {
+	outline: var(--cw-ring-width) solid var(--cw-ring-focus);
+	outline-offset: 1px;
+}
+
+/* Keep Radix Themes ghost triggers aligned without negative bleed margins */
+.rt-BaseButton.rt-variant-ghost,
+.rt-SelectTrigger.rt-variant-ghost {
+	margin: 0;
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--cw-scrollbar-thumb) transparent;
+}

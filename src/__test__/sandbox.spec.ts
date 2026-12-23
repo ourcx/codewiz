@@ -6,10 +6,17 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
 import { buildSandboxedLaunch, buildSeatbeltProfile } from '../agent/terminal/sandbox.js';
+import { DEFAULT_TERMINAL_SETTINGS } from '../integrations/llm/settings.js';
 
 const execFileAsync = promisify(execFile);
 
 describe('terminal sandbox', () => {
+	it('disables OS sandbox by default in DEFAULT_TERMINAL_SETTINGS', () => {
+		expect(DEFAULT_TERMINAL_SETTINGS.sandboxEnabled).toBe(false);
+		expect(DEFAULT_TERMINAL_SETTINGS.permissionMode).toBe('full-access');
+		expect(DEFAULT_TERMINAL_SETTINGS.sandboxNetworkAccess).toBe('allow');
+	});
+
 	it('builds a Seatbelt profile with workspace-only writes and denied network', () => {
 		const profile = buildSeatbeltProfile('/workspace/project', '/private/tmp', 'deny');
 

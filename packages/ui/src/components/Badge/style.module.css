@@ -1,0 +1,52 @@
+.statusDotWrap {
+	display: inline-flex;
+	align-items: center;
+}
+
+.dot,
+.dotInline {
+	width: 7px;
+	height: 7px;
+	border-radius: var(--cw-radius-full);
+	flex-shrink: 0;
+}
+
+.dotInline {
+	width: 6px;
+	height: 6px;
+	background: currentColor;
+}
+
+.dotNeutral {
+	background: var(--cw-fg-muted);
+}
+
+.dotAccent {
+	background: var(--cw-accent);
+}
+
+.dotSuccess {
+	background: var(--cw-success);
+}
+
+.dotWarning {
+	background: var(--cw-warning);
+}
+
+.dotDanger {
+	background: var(--cw-danger);
+}
+
+.dotPulse {
+	animation: cw-dot-pulse 1.8s var(--cw-ease) infinite;
+}
+
+@keyframes cw-dot-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}

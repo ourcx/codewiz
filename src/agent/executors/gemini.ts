@@ -36,15 +36,17 @@ export class GeminiTaskExecutor implements TaskExecutor {
 	public async startTask(task: TaskRecord, prompt: string, callbacks: TaskExecutorCallbacks) {
 		const base = await this.getSettings();
 		const settings = normalizeLLMSettings({ ...base, model: task.model || base.model });
-		const executionPermissionMode = task.reviewOf
-			? 'ask'
-			: resolveExecutionPermissionMode(
-					task.permissionMode ?? settings.terminalSettings.permissionMode,
-				);
+		const executionPermissionMode =
+			task.reviewOf || task.readonly
+				? 'ask'
+				: resolveExecutionPermissionMode(
+						task.permissionMode ?? settings.terminalSettings.permissionMode,
+					);
 		const terminalSettings = {
 			...settings.terminalSettings,
 			permissionMode: executionPermissionMode,
-			sandboxEnabled: executionPermissionMode !== 'full-access',
+			sandboxEnabled:
+				executionPermissionMode !== 'full-access' && settings.terminalSettings.sandboxEnabled,
 		};
 		const cwd = task.executionWorkspaceRoot ?? task.workspaceRoot;
 		const client = createLLMClient(settings);
@@ -87,8 +89,9 @@ export class GeminiTaskExecutor implements TaskExecutor {
 				}
 				const command = typeof args.command === 'string' ? args.command : undefined;
 				const needsApproval =
-					tool.name !== 'terminal_execute' ||
-					terminalToolNeedsApproval(args, cwd, terminalSettings);
+					executionPermissionMode !== 'full-access' &&
+					(tool.name !== 'terminal_execute' ||
+						terminalToolNeedsApproval(args, cwd, terminalSettings));
 				const approved =
 					!needsApproval ||
 					(await new Promise<boolean>((resolve) => {

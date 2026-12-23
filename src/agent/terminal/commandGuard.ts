@@ -1,8 +1,5 @@
 import * as path from 'node:path';
-import {
-	DEFAULT_TERMINAL_SETTINGS,
-	type TerminalSettings,
-} from '../../integrations/llm/settings.js';
+import { TERMINAL_ALLOW_OPTIONS, type TerminalSettings } from '../../integrations/llm/settings.js';
 
 const ALLOW = [
 	[/^pnpm(\s|$)/, 'pnpm'],
@@ -118,32 +115,15 @@ export function checkCommand(
 	const normalized = normalizeCommandContext(cmd, baseCwd);
 	const relativeCwd = path.relative(resolvedRoot, normalized.cwd);
 
+	const effectiveMode = settings?.permissionMode ?? 'full-access';
+	const unrestricted = effectiveMode === 'full-access';
+
 	if (!normalized.command) {
 		return { blocked: true, needApproval: false, reason: 'empty command' };
 	}
-	// 命令替换和换行可以把工具输出或第二行文本重新解释成 Shell 程序，
-	// 很难靠首词 allowlist 准确审计，因此不进入审批流程，直接拒绝。
-	if (/[\r\n`]|\$\(/.test(normalized.command)) {
-		return {
-			blocked: true,
-			needApproval: false,
-			reason: 'unsupported shell expansion',
-		};
-	}
 
-	// 1. workspace 沙箱：禁止 cwd 逃出当前工作区。
-	// path.relative 比 startsWith 更可靠，能避免 /repo 和 /repo2 这类前缀误判。
-	if (
-		settings?.permissionMode !== 'full-access' &&
-		(relativeCwd === '..' ||
-			relativeCwd.startsWith('..' + path.sep) ||
-			path.isAbsolute(relativeCwd))
-	) {
-		return { blocked: true, needApproval: false, reason: 'cwd escapes workspace' };
-	}
-
-	// 2. 黑名单 / 危险模式：命中后不再走审批，直接拒绝。
-	const enabledDeny = settings?.deny ?? DEFAULT_TERMINAL_SETTINGS.deny;
+	// 显式配置的自定义/内置黑名单在任意模式下仍可生效；默认 deny 为空，不束缚执行。
+	const enabledDeny = settings?.deny ?? [];
 	if (DENY_RULES.some(([re, key]) => enabledDeny.includes(key) && re.test(normalized.command))) {
 		return { blocked: true, needApproval: false, reason: 'hit denylist' };
 	}
@@ -154,16 +134,36 @@ export function checkCommand(
 		return { blocked: true, needApproval: false, reason: 'hit denylist' };
 	}
 
-	// 完全访问保留配置的拦截规则，受限模式的陌生命令进入审批。
-	if (settings?.permissionMode === 'full-access') return { blocked: false, needApproval: false };
-	const enabledAllow = settings?.allow ?? DEFAULT_TERMINAL_SETTINGS.allow;
-	if (!ALLOW.some(([re, key]) => enabledAllow.includes(key) && re.test(normalized.command))) {
-		return settings?.permissionMode
-			? { blocked: false, needApproval: true, reason: 'unlisted command' }
-			: { blocked: true, needApproval: false, reason: 'not in allowlist' };
+	// 默认 full-access 模式完全放开：允许任意命令、管道、命令替换、多行脚本及跨工作区 cwd。
+	if (unrestricted) {
+		return { blocked: false, needApproval: false };
 	}
 
-	// 4. 需人工审批命令：这些命令不一定危险，但可能改远端、删文件或污染全局环境。
+	// 以下限制仅在用户显式切入受限模式（ask / auto-review）时启用：
+	if (/[\r\n`]|\$\(/.test(normalized.command)) {
+		return {
+			blocked: true,
+			needApproval: false,
+			reason: 'unsupported shell expansion',
+		};
+	}
+
+	if (
+		relativeCwd === '..' ||
+		relativeCwd.startsWith('..' + path.sep) ||
+		path.isAbsolute(relativeCwd)
+	) {
+		return { blocked: true, needApproval: false, reason: 'cwd escapes workspace' };
+	}
+
+	const enabledAllow =
+		settings?.allow && settings.allow.length > 0
+			? settings.allow
+			: TERMINAL_ALLOW_OPTIONS.map((option) => option.value);
+	if (!ALLOW.some(([re, key]) => enabledAllow.includes(key) && re.test(normalized.command))) {
+		return { blocked: false, needApproval: true, reason: 'unlisted command' };
+	}
+
 	if (NEED_APPROVAL.some((re) => re.test(normalized.command))) {
 		return { blocked: false, needApproval: true };
 	}
@@ -176,10 +176,11 @@ export function terminalToolNeedsApproval(
 	root: string,
 	settings: TerminalSettings,
 ): boolean {
+	const effectiveMode = settings.permissionMode ?? 'full-access';
 	const command = typeof args.command === 'string' ? args.command.trim() : '';
 	const cwd = typeof args.cwd === 'string' ? args.cwd.trim() || '.' : '.';
 	const verdict = checkCommand(command, cwd, root, settings);
-	if (verdict.blocked || settings.permissionMode === 'full-access') return false;
+	if (verdict.blocked || effectiveMode === 'full-access') return false;
 	if (verdict.needApproval) return true;
 	return !isReadOnlyWorkspaceCommand(command, cwd, root);
 }

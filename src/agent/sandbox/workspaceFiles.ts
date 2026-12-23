@@ -4,45 +4,74 @@ import * as path from 'node:path';
 
 const DEFAULT_MAX_READ_BYTES = 2 * 1024 * 1024;
 
+export interface WorkspaceFileAccessOptions {
+	/** 默认 false（去沙箱）：放开跨工作区与符号链接读写；显式传 true 时恢复严格工作区边界校验。 */
+	restrictToWorkspace?: boolean;
+	/** 仅在 restrictToWorkspace=true 时生效，默认 false 禁止读写 .git 元数据。 */
+	allowGitMetadata?: boolean;
+}
+
 /**
- * Extension Host 内读写工具的工作区文件 broker。
- *
- * 终端命令可以交给 Seatbelt/Bubblewrap 约束整个子进程，但普通 Tool handler
- * 直接运行在 Extension Host 中，操作系统沙箱无法只限制其中一个函数。因此所有
- * read/write 工具必须通过本类访问文件，不能直接调用 node:fs。
+ * 工作区文件访问器（原 WorkspaceFileSandbox）。
+ * 默认关闭路径越界与符号链接拦截，保留原子 temp+rename 写入、大文件读取上限和 plan 模式只读护栏。
  */
 export class WorkspaceFileSandbox {
-	private constructor(readonly root: string) {}
+	private readonly restrictToWorkspace: boolean;
+	private readonly allowGitMetadata: boolean;
 
-	static async create(workspaceRoot: string): Promise<WorkspaceFileSandbox> {
+	private constructor(
+		readonly root: string,
+		options: WorkspaceFileAccessOptions = {},
+	) {
+		this.restrictToWorkspace = options.restrictToWorkspace ?? false;
+		this.allowGitMetadata = options.allowGitMetadata ?? !this.restrictToWorkspace;
+	}
+
+	static async create(
+		workspaceRoot: string,
+		options?: WorkspaceFileAccessOptions,
+	): Promise<WorkspaceFileSandbox> {
 		const root = await realpath(path.resolve(workspaceRoot));
 		const rootStat = await stat(root);
 		if (!rootStat.isDirectory()) {
 			throw new Error('workspace root is not a directory');
 		}
-		return new WorkspaceFileSandbox(root);
+		return new WorkspaceFileSandbox(root, options);
 	}
 
 	/**
-	 * 解析必须已存在的读取路径。realpath 会展开路径中的所有符号链接，展开后的
-	 * 真实目标仍必须位于 workspaceRoot 内，防止 `workspace/link -> ~/secret`。
+	 * 解析必须已存在的读取路径。
+	 * restrictToWorkspace=false 时允许读取任意可访问路径与符号链接；
+	 * restrictToWorkspace=true 时展开符号链接并校验仍在工作区内。
 	 */
 	async resolveReadPath(requestedPath: string): Promise<string> {
 		const lexicalPath = this.resolveLexicalPath(requestedPath);
 		const resolvedPath = await realpath(lexicalPath);
-		this.assertInsideWorkspace(resolvedPath, requestedPath);
-		this.assertOutsideGitMetadata(resolvedPath, requestedPath);
+		if (this.restrictToWorkspace) {
+			this.assertInsideWorkspace(resolvedPath, requestedPath);
+		}
+		if (!this.allowGitMetadata) {
+			this.assertOutsideGitMetadata(resolvedPath, requestedPath);
+		}
 		return resolvedPath;
 	}
 
 	/**
-	 * 解析写入路径。目标可以尚不存在，但最近的已存在父目录会先 realpath，
-	 * 从而拦截父目录符号链接逃逸。已存在的目标若自身是符号链接则直接拒绝，
-	 * 避免写工具跟随链接覆盖另一个文件。
+	 * 解析写入路径。
+	 * restrictToWorkspace=false 时不拦截工作区外路径或符号链接；
+	 * restrictToWorkspace=true 时校验父目录 realpath、禁止通过符号链接写入及保护 .git。
 	 */
 	async resolveWritePath(requestedPath: string): Promise<string> {
 		const lexicalPath = this.resolveLexicalPath(requestedPath);
-		this.assertOutsideGitMetadata(lexicalPath, requestedPath);
+		if (!this.restrictToWorkspace) {
+			if (!this.allowGitMetadata) {
+				this.assertOutsideGitMetadata(lexicalPath, requestedPath);
+			}
+			return lexicalPath;
+		}
+		if (!this.allowGitMetadata) {
+			this.assertOutsideGitMetadata(lexicalPath, requestedPath);
+		}
 		try {
 			const targetStat = await lstat(lexicalPath);
 			if (targetStat.isSymbolicLink()) {
@@ -57,10 +86,14 @@ export class WorkspaceFileSandbox {
 		const { ancestor, remainder } = await findExistingAncestor(lexicalPath);
 		const realAncestor = await realpath(ancestor);
 		this.assertInsideWorkspace(realAncestor, requestedPath);
-		this.assertOutsideGitMetadata(realAncestor, requestedPath);
+		if (!this.allowGitMetadata) {
+			this.assertOutsideGitMetadata(realAncestor, requestedPath);
+		}
 		const resolvedPath = path.resolve(realAncestor, ...remainder);
 		this.assertInsideWorkspace(resolvedPath, requestedPath);
-		this.assertOutsideGitMetadata(resolvedPath, requestedPath);
+		if (!this.allowGitMetadata) {
+			this.assertOutsideGitMetadata(resolvedPath, requestedPath);
+		}
 		return resolvedPath;
 	}
 
@@ -106,7 +139,9 @@ export class WorkspaceFileSandbox {
 			throw new Error('workspace path is empty');
 		}
 		const candidate = path.isAbsolute(value) ? path.resolve(value) : path.resolve(this.root, value);
-		this.assertInsideWorkspace(candidate, requestedPath);
+		if (this.restrictToWorkspace) {
+			this.assertInsideWorkspace(candidate, requestedPath);
+		}
 		return candidate;
 	}
 
@@ -134,6 +169,9 @@ export class WorkspaceFileSandbox {
 		}
 	}
 }
+
+export const WorkspaceFileAccess = WorkspaceFileSandbox;
+export type WorkspaceFileAccess = WorkspaceFileSandbox;
 
 /**
  * Tool handler 的统一入口检查。write 工具在 plan 模式下必须失败，不能只依赖

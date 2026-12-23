@@ -1,0 +1,125 @@
+/*
+ * Tier 3 Adapter: Light Theme (Google Antigravity inspired: crisp paper white, quiet neutral rail, Google Blue accent)
+ */
+
+:root[data-theme='light'] {
+	color-scheme: light;
+
+	--cw-bg-canvas: hsl(0, 0%, 100%);
+	--cw-bg-rail: hsl(210, 17%, 97.5%);
+	--cw-bg-surface: hsl(210, 16%, 97.5%);
+	--cw-bg-elevated: hsl(0, 0%, 100%);
+	--cw-bg-subtle: hsl(216, 14%, 95%);
+	--cw-bg-input: hsl(0, 0%, 100%);
+	--cw-bg-hover: hsla(215, 16%, 20%, 0.045);
+	--cw-bg-active: hsla(215, 16%, 20%, 0.08);
+	--cw-bg-selected: hsl(216, 14%, 92.5%);
+	--cw-bg-code: hsl(214, 16%, 95.5%);
+	--cw-bg-backdrop: hsla(216, 20%, 14%, 0.28);
+	--cw-canvas-glow: none;
+	--cw-composer-aura: linear-gradient(
+		180deg,
+		hsla(214, 92%, 62%, 0.14) 0%,
+		hsla(214, 92%, 62%, 0.03) 34%,
+		transparent 100%
+	);
+	--cw-composer-border: hsla(214, 78%, 58%, 0.34);
+	--cw-card-highlight: inset 0 1px 0 hsla(0, 0%, 100%, 0.9);
+
+	--cw-fg-primary: hsl(213, 14%, 14%);
+	--cw-fg-secondary: hsl(214, 7%, 38%);
+	--cw-fg-muted: hsl(214, 7%, 55%);
+	--cw-fg-subtle: hsl(214, 7%, 67%);
+	--cw-fg-on-accent: hsl(0, 0%, 100%);
+	--cw-fg-on-danger: hsl(0, 0%, 100%);
+
+	--cw-border-subtle: hsl(220, 13%, 92%);
+	--cw-border-default: hsl(220, 12%, 88%);
+	--cw-border-strong: hsl(220, 11%, 80%);
+	--cw-ring-focus: hsla(214, 86%, 54%, 0.45);
+
+	--cw-accent: hsl(214, 84%, 54%);
+	--cw-accent-hover: hsl(214, 86%, 48%);
+	--cw-accent-soft: hsla(214, 84%, 54%, 0.1);
+	--cw-accent-border: hsla(214, 84%, 54%, 0.3);
+
+	--cw-info: hsl(212, 82%, 48%);
+	--cw-info-soft: hsla(212, 82%, 48%, 0.1);
+	--cw-info-border: hsla(212, 82%, 48%, 0.26);
+
+	--cw-success: hsl(138, 62%, 34%);
+	--cw-success-soft: hsla(138, 62%, 34%, 0.11);
+	--cw-success-border: hsla(138, 62%, 34%, 0.28);
+
+	--cw-warning: hsl(34, 88%, 42%);
+	--cw-warning-soft: hsla(34, 88%, 42%, 0.11);
+	--cw-warning-border: hsla(34, 88%, 42%, 0.28);
+
+	--cw-danger: hsl(4, 76%, 50%);
+	--cw-danger-hover: hsl(4, 78%, 44%);
+	--cw-danger-soft: hsla(4, 76%, 50%, 0.1);
+	--cw-danger-border: hsla(4, 76%, 50%, 0.28);
+
+	--cw-shadow-sm: 0 1px 2px hsla(216, 20%, 16%, 0.04), 0 0 0 1px hsl(220, 13%, 91%);
+	--cw-shadow-md: 0 6px 20px -4px hsla(216, 24%, 16%, 0.08), 0 2px 6px hsla(216, 24%, 16%, 0.04);
+	--cw-shadow-lg: 0 16px 40px -8px hsla(216, 24%, 16%, 0.12), 0 4px 12px hsla(216, 24%, 16%, 0.05);
+
+	--cw-scrollbar-thumb: hsla(216, 12%, 30%, 0.16);
+	--cw-scrollbar-thumb-hover: hsla(216, 12%, 30%, 0.3);
+
+	--cw-term-bg: hsl(214, 18%, 96%);
+	--cw-term-fg: hsl(213, 14%, 16%);
+	--cw-term-cursor: hsl(213, 14%, 14%);
+	--cw-term-selection: hsla(214, 84%, 54%, 0.2);
+	--cw-term-black: hsl(213, 14%, 16%);
+	--cw-term-bright-black: hsl(214, 8%, 46%);
+	--cw-term-red: hsl(4, 74%, 46%);
+	--cw-term-bright-red: hsl(4, 78%, 54%);
+	--cw-term-green: hsl(138, 60%, 32%);
+	--cw-term-bright-green: hsl(138, 62%, 40%);
+	--cw-term-yellow: hsl(36, 86%, 38%);
+	--cw-term-bright-yellow: hsl(36, 88%, 46%);
+	--cw-term-blue: hsl(214, 84%, 48%);
+	--cw-term-bright-blue: hsl(214, 88%, 56%);
+	--cw-term-magenta: hsl(274, 62%, 46%);
+	--cw-term-bright-magenta: hsl(274, 66%, 54%);
+	--cw-term-cyan: hsl(192, 74%, 36%);
+	--cw-term-bright-cyan: hsl(192, 78%, 44%);
+	--cw-term-white: hsl(214, 14%, 84%);
+	--cw-term-bright-white: hsl(214, 16%, 95%);
+}
+
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme]) {
+		color-scheme: light;
+		--cw-bg-canvas: hsl(0, 0%, 100%);
+		--cw-bg-rail: hsl(210, 17%, 97.5%);
+		--cw-bg-surface: hsl(210, 16%, 97.5%);
+		--cw-bg-elevated: hsl(0, 0%, 100%);
+		--cw-bg-subtle: hsl(216, 14%, 95%);
+		--cw-bg-input: hsl(0, 0%, 100%);
+		--cw-bg-hover: hsla(215, 16%, 20%, 0.045);
+		--cw-bg-active: hsla(215, 16%, 20%, 0.08);
+		--cw-bg-selected: hsl(216, 14%, 92.5%);
+		--cw-bg-code: hsl(214, 16%, 95.5%);
+		--cw-canvas-glow: none;
+		--cw-composer-aura: linear-gradient(
+			180deg,
+			hsla(214, 92%, 62%, 0.14) 0%,
+			hsla(214, 92%, 62%, 0.03) 34%,
+			transparent 100%
+		);
+		--cw-composer-border: hsla(214, 78%, 58%, 0.34);
+		--cw-fg-primary: hsl(213, 14%, 14%);
+		--cw-fg-secondary: hsl(214, 7%, 38%);
+		--cw-fg-muted: hsl(214, 7%, 55%);
+		--cw-fg-subtle: hsl(214, 7%, 67%);
+		--cw-border-subtle: hsl(220, 13%, 92%);
+		--cw-border-default: hsl(220, 12%, 88%);
+		--cw-border-strong: hsl(220, 11%, 80%);
+		--cw-accent: hsl(214, 84%, 54%);
+		--cw-accent-hover: hsl(214, 86%, 48%);
+		--cw-accent-soft: hsla(214, 84%, 54%, 0.1);
+		--cw-accent-border: hsla(214, 84%, 54%, 0.3);
+	}
+}

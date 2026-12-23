@@ -1,7 +1,9 @@
 out
 dist
+target
 node_modules
 .vscode-test/
 .husky/_/
 *.vsix
 .env
+.DS_Store

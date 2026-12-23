@@ -1,0 +1,179 @@
+name: Build & Release CodeWiz
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional tag name (e.g. v0.1.0) when publishing a GitHub Release manually
+        type: string
+        required: false
+        default: ''
+      publish_release:
+        description: Create/update a GitHub Release with all built artifacts
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-daemon-pwa:
+    name: Package Daemon & Web PWA
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.10.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check-types:all
+      - run: pnpm run test:all
+      - run: node esbuild.js --production
+      - name: Bundle standalone daemon + PWA tarball
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          tar -czf release-artifacts/codewiz-daemon-pwa.tar.gz -C dist codewiz-daemon.js app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codewiz-daemon-pwa
+          path: release-artifacts/codewiz-daemon-pwa.tar.gz
+          if-no-files-found: error
+
+  build-desktop:
+    name: Build Tauri Desktop (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+          - label: macos-x64
+            os: macos-15
+            target: x86_64-apple-darwin
+          - label: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - label: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Tauri system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.10.0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-tauri/src-tauri
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Tauri bundles (${{ matrix.target }})
+        env:
+          CI: true
+        run: |
+          pnpm --filter @codewiz/desktop-tauri tauri:build -- --target ${{ matrix.target }}
+      - name: Collect desktop installers
+        shell: bash
+        run: |
+          mkdir -p release-desktop
+          BUNDLE_DIR="apps/desktop-tauri/src-tauri/target/${{ matrix.target }}/release/bundle"
+          find "$BUNDLE_DIR" -maxdepth 2 -type f \( \
+            -name '*.dmg' -o \
+            -name '*.msi' -o \
+            -name '*.exe' -o \
+            -name '*.deb' -o \
+            -name '*.AppImage' \
+          \) -exec cp -v {} release-desktop/ \;
+          ls -la release-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codewiz-desktop-${{ matrix.label }}
+          path: release-desktop/*
+          if-no-files-found: error
+
+  build-vsix:
+    name: Build VS Code VSIX (darwin-arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.10.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run package:vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codewiz-vsix-darwin-arm64
+          path: dist/*.vsix
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-daemon-pwa, build-desktop, build-vsix]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+      - name: Flatten release assets and generate SHA256SUMS
+        shell: bash
+        run: |
+          mkdir -p release-files
+          find all-artifacts -type f -exec cp -v {} release-files/ \;
+          (cd release-files && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-files
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="v$(node -p "require('./apps/desktop-tauri/package.json').version")-${GITHUB_SHA::7}"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/* --clobber
+          else
+            gh release create "$TAG" release-files/* \
+              --title "CodeWiz $TAG" \
+              --generate-notes
+          fi

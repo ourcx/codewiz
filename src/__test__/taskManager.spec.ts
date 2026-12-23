@@ -445,7 +445,10 @@ describe('TaskManager', () => {
 
 describe('CodexTaskExecutor protocol routing', () => {
 	it('routes recorded App Server notifications and approval requests accurately', () => {
-		const executor = new CodexTaskExecutor();
+		const executor = new CodexTaskExecutor({
+			approvalPolicy: 'on-request',
+			sandboxMode: 'workspace-write',
+		});
 		const events: string[] = [];
 		const touched: string[] = [];
 		const approvals: Array<{ kind: string; summary: string }> = [];

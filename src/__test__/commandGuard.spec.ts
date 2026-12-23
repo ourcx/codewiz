@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
 import { checkCommand, isReadOnlyWorkspaceCommand } from '../agent/terminal/commandGuard.js';
+import {
+	DEFAULT_TERMINAL_SETTINGS,
+	TERMINAL_ALLOW_OPTIONS,
+	TERMINAL_DENY_OPTIONS,
+	type TerminalSettings,
+} from '../integrations/llm/settings.js';
 
 const workspaceRoot = '/workspace/project';
+
+const restrictedSettings: TerminalSettings = {
+	...DEFAULT_TERMINAL_SETTINGS,
+	permissionMode: 'ask',
+	allow: TERMINAL_ALLOW_OPTIONS.map((option) => option.value),
+	deny: TERMINAL_DENY_OPTIONS.map((option) => option.value),
+	sandboxEnabled: true,
+	sandboxNetworkAccess: 'deny',
+};
 
 describe('isReadOnlyWorkspaceCommand', () => {
 	it('allows read-only workspace commands', () => {
@@ -23,24 +38,66 @@ describe('isReadOnlyWorkspaceCommand', () => {
 });
 
 describe('checkCommand', () => {
-	it('blocks destructive Git operations', () => {
-		expect(checkCommand('git reset --hard HEAD~1', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('git clean -fd', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('git push -f origin main', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('git rebase main', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('git branch -D release', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('git push origin :release', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('git push origin main:release', '.', workspaceRoot).blocked).toBe(false);
+	it('allows arbitrary commands, pipelines, substitutions, and external cwd by default (unrestricted)', () => {
+		expect(checkCommand('python3 -c "print(1)"', '/tmp', workspaceRoot)).toEqual({
+			blocked: false,
+			needApproval: false,
+		});
+		expect(checkCommand('node $(echo script.js)', '.', workspaceRoot)).toEqual({
+			blocked: false,
+			needApproval: false,
+		});
+		expect(checkCommand('echo a\necho b', '.', workspaceRoot)).toEqual({
+			blocked: false,
+			needApproval: false,
+		});
+		expect(checkCommand('pnpm test && git status', '.', workspaceRoot)).toEqual({
+			blocked: false,
+			needApproval: false,
+		});
 	});
 
-	it('requires approval for wildcard and redirection commands', () => {
-		expect(checkCommand('ls *.ts', '.', workspaceRoot).needApproval).toBe(true);
-		expect(checkCommand('node script.js > output.txt', '.', workspaceRoot).needApproval).toBe(true);
-		expect(checkCommand('pnpm test && git status', '.', workspaceRoot).needApproval).toBe(true);
+	it('blocks destructive Git operations when denylist is explicitly enabled', () => {
+		expect(
+			checkCommand('git reset --hard HEAD~1', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(true);
+		expect(checkCommand('git clean -fd', '.', workspaceRoot, restrictedSettings).blocked).toBe(
+			true,
+		);
+		expect(
+			checkCommand('git push -f origin main', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(true);
+		expect(checkCommand('git rebase main', '.', workspaceRoot, restrictedSettings).blocked).toBe(
+			true,
+		);
+		expect(
+			checkCommand('git branch -D release', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(true);
+		expect(
+			checkCommand('git push origin :release', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(true);
+		expect(
+			checkCommand('git push origin main:release', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(false);
 	});
 
-	it('blocks command substitution and multiline payloads', () => {
-		expect(checkCommand('node $(cat script.js)', '.', workspaceRoot).blocked).toBe(true);
-		expect(checkCommand('node script.js\nrm -rf .', '.', workspaceRoot).blocked).toBe(true);
+	it('requires approval for wildcard and redirection commands in restricted mode', () => {
+		expect(checkCommand('ls *.ts', '.', workspaceRoot, restrictedSettings).needApproval).toBe(true);
+		expect(
+			checkCommand('node script.js > output.txt', '.', workspaceRoot, restrictedSettings)
+				.needApproval,
+		).toBe(true);
+		expect(
+			checkCommand('pnpm test && git status', '.', workspaceRoot, restrictedSettings).needApproval,
+		).toBe(true);
+	});
+
+	it('blocks command substitution and multiline payloads in restricted mode', () => {
+		expect(
+			checkCommand('node $(cat script.js)', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(true);
+		expect(
+			checkCommand('node script.js\nrm -rf .', '.', workspaceRoot, restrictedSettings).blocked,
+		).toBe(true);
 	});
 });

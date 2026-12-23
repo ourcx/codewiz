@@ -1,0 +1,47 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "CodeWiz",
+	"version": "0.1.0",
+	"identifier": "com.codewiz.desktop",
+	"build": {
+		"beforeDevCommand": "pnpm dev",
+		"devUrl": "http://127.0.0.1:1420",
+		"beforeBuildCommand": "pnpm --dir ../.. run build:runtime && pnpm build",
+		"frontendDist": "../dist"
+	},
+	"app": {
+		"macOSPrivateApi": false,
+		"windows": [
+			{
+				"label": "main",
+				"title": "CodeWiz",
+				"width": 1360,
+				"height": 860,
+				"minWidth": 960,
+				"minHeight": 640,
+				"center": true,
+				"resizable": true,
+				"titleBarStyle": "Overlay",
+				"hiddenTitle": true
+			}
+		],
+		"security": {
+			"csp": "default-src 'self' ipc: http://ipc.localhost; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* ipc: http://ipc.localhost; img-src 'self' blob: data: http://127.0.0.1:* http://localhost:* asset: https://asset.localhost; media-src 'self' blob: data: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:"
+		}
+	},
+	"bundle": {
+		"active": true,
+		"targets": "all",
+		"resources": {
+			"../../../dist/codewiz-daemon.js": "dist/codewiz-daemon.js",
+			"../../../dist/app/": "dist/app/"
+		},
+		"icon": [
+			"icons/32x32.png",
+			"icons/128x128.png",
+			"icons/128x128@2x.png",
+			"icons/icon.icns",
+			"icons/icon.png"
+		]
+	}
+}

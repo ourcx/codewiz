@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import '../../../packages/ui/src/tokens/index.css';
 import { TASK_BACKEND_LABEL } from '../../shared/agent-routing.js';
 import type {
 	ChatMessageState,
@@ -21,6 +22,7 @@ import { listWorkbenchSessions, presentWorkbenchSession } from './session-state'
 import { AgentInventory, type CapabilitySource, type InventoryState } from './agent-inventory';
 import styles from './style.module.css';
 
+document.documentElement.dataset.theme = 'vscode';
 const api = window.acquireVsCodeApi?.<WorkbenchAction>();
 const post = (action: WorkbenchAction) => api?.postMessage(action);
 

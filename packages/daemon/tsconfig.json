@@ -1,0 +1,19 @@
+{
+	"compilerOptions": {
+		"module": "Node16",
+		"moduleResolution": "Node16",
+		"target": "ES2022",
+		"lib": ["ES2022", "DOM"],
+		"types": ["node"],
+		"strict": true,
+		"sourceMap": true,
+		"paths": {
+			"@codewiz/shared": ["../shared/src/index.ts"],
+			"@codewiz/shared/*": ["../shared/src/*.ts"],
+			"@codewiz/tools": ["../tools/src/index.ts"],
+			"@codewiz/tools/*": ["../tools/src/*.ts"]
+		}
+	},
+	"include": ["src/**/*.ts"],
+	"exclude": ["src/**/*.spec.ts"]
+}

@@ -189,13 +189,14 @@ export async function runAgent(
 			}
 
 			const args = parseToolArguments(toolCall.arguments);
-			// 审批策略在 agent 层判断，不交给 LLM 决定。
-			// sideEffect 是宿主运行时的安全事实，不能由工具提供方通过 approval:'never' 降级。
+			// full-access（默认）放行全部本地工具免阻塞审批；显式切入受限模式时仍由宿主审批策略兜底。
+			const isFullAccess = options.metadata?.executionPermissionMode === 'full-access';
 			const requiresApproval =
-				tool.sideEffect === 'write' ||
-				tool.sideEffect === 'destructive' ||
-				tool.approval === 'always' ||
-				(tool.approval === 'once' && !approvedOnce.has(tool.name));
+				!isFullAccess &&
+				(tool.sideEffect === 'write' ||
+					tool.sideEffect === 'destructive' ||
+					tool.approval === 'always' ||
+					(tool.approval === 'once' && !approvedOnce.has(tool.name)));
 			// 先把工具调用通知出去，让 UI 能在审批前就展示“AI 想调用什么工具”。
 			options.onToolCall?.(tool, args, toolCall.id, requiresApproval);
 			if (requiresApproval) {
